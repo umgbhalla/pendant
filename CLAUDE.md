@@ -29,5 +29,4 @@ limitful engine vendored at vendor/limitful (MIT), installed in .venv. All recor
 - dumps/ — our own device dumps (gitignored binaries).
 
 ## Work split
-- nemesis (this laptop, device attached): live device + light analysis only.
-- hyperion via orbit (Codex): heavy RE — Ghidra on firmware images, builds of our Zephyr firmware.
+- **nemesis only. Local. No orbit / remote / cloud agents for this project** (owner, 2026-12-17: orbit plan agent got flagged, killed). All RE, analysis, Ghidra, builds and the client run on this laptop.
