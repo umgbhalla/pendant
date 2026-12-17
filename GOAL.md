@@ -14,8 +14,9 @@ Win state, in order:
 2. **Own the loader / trust root** — **ACHIEVED 2026-12-18**: stock MCUboot at
    `0x0–0x13FFF` replaced over USB by our loader (`build/custom-fw`, our ECDSA key)
    which validates and boots our signed app at `0x14000`.
-3. **Own the rest of the device** — NEXT: our net-core image / recovery policy, then
-   nRF7002 Wi-Fi and local audio.
+3. **Own the rest of the device** — IN PROGRESS: app-side retention recovery trigger
+   done (2026-12-18); next our net-core image / recovery policy, then nRF7002 Wi-Fi
+   and local audio.
 
 The software-only pre-lock bridge was **zcbor recursion → idle exception-frame
 hijack → SRAM shellcode → NVMC loader rewrite**, proven in Renode/Unicorn and then
@@ -298,11 +299,14 @@ executed on the device over serial recovery. See
 
 - **Loader:** our 53,672 B custom MCUboot at `0x0–0x13FFF` (sha256
   `fee2b4dc…d010`, our fresh local EC-P256 key). Stock loader replaced on-device.
-- **App:** our 92,915 B signed app at `0x14000` (sha256 `d3e701fe…bda3`), USB CDC
-  shell, VID:PID `2FE3:0111`, product `Pendant Own App`, manufacturer
-  `Pendant Local`. On `/dev/cu.usbmodem1101` (serial `CEEC651DF709FDA6`), boot
-  banner `PENDANT_OWN_APP boot: usb_enable=0` / `alive at 1 ms`, `uart:~$` shell
-  answers (`help`: date/device/devmem/kernel/shell/...).
+- **App:** our 93,847 B signed app at `0x14000` (sha256
+  `572d2513…f7e4`, CRC32 `0xba2c32d2`), USB CDC shell, VID:PID `2FE3:0111`,
+  product `Pendant Own App`, manufacturer `Pendant Local`. On
+  `/dev/cu.usbmodem1101` (serial `CEEC651DF709FDA6`), boot banner
+  `PENDANT_OWN_APP boot: usb_enable=0` / `alive at 1 ms`, `uart:~$` shell answers
+  (`help`: date/device/devmem/kernel/shell/recovery/...). Shell `recovery` command
+  sets retention boot-mode and enters our loader recovery `2FE3:0110`
+  (`docs/evidence/device-recovery-trigger-2026-12-18.md`).
 - **Persistence proof:** reset immediately after loader install re-enumerated as
   `Pendant Own App` with no host-side staging; stock `2FE3:0100` recovery is gone.
 - **Stage artifacts:** `build/exploit-payload/composite.bin` 147,880 B (sha256
@@ -345,9 +349,13 @@ executed on the device over serial recovery. See
 - **Local audio:** restore capture/beamforming/opus pipeline locally using the
   reconstructed storage/capture/audio addresses; verify against the stock app
   behavior and keep audio local-first.
-- **Recovery safety:** add a convenient software recovery/reset trigger in our app
-  (e.g., retention boot-mode → our loader's CDC recovery, VID/PID `2FE3:0110`) so
-  future app updates never need SWD.
+- **Recovery safety — DONE (2026-12-18):** app shell `recovery` command sets nRF
+  GPREGRET1 retention boot-mode and resets; our loader clears it and enters CDC
+  recovery `2FE3:0110`. Verified hardware update cycle: old-app devmem+reboot →
+  loader recovery → upload new signed app (93,847 B, image 0, 7.9 s) → reset →
+  app back as `2FE3:0111`; `recovery` command tested → loader; reset back → app.
+  Evidence: `docs/evidence/device-recovery-trigger-2026-12-18.md`; uploader:
+  `build/custom-fw/upload_app.py`.
 
 ## Working files
 
