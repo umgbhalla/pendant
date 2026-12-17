@@ -49,7 +49,7 @@ Fields from `config list` on our unit, with current values. Semantics come from 
 Other reversible knobs: `dev set_bt_name`, `imu enable/disable`, `battery force temp <C>|clear`, `kernel log-level <module> <0-4>`, `date set`, `button push short|double-short` (simulates the button = recording toggle), `shell echo/colors on|off`.
 
 ### 1a. Persistence and round-trip
-*Pending:* the `led_brightness` 78 → 60 → 78 round-trip and the persistence-across-reboot check run after the flash dump finishes (`tools/usb/probe_platform.py`). Until then, treat `config set` as persistent (it is backed by Zephyr settings).
+Verified 2026-12-17 with `pendant.py`: `led_brightness` 78 → `config set 60` (read back 60) → `config set 78` (read back 78). `config set` echoes `<field>: <value>` and takes effect immediately. Every change is logged with old/new values in `dumps/unit-state/control-log.jsonl`. Fields are stored via Zephyr settings, so treat them as persistent across reboot (not separately reboot-tested, since `dev reset` is in the destructive class).
 
 ### 1b. Wi-Fi
 The firmware has the whole Wi-Fi upload plumbing (fields above, BLE cmds 4/19/20/22/23, sync_mode 3), and PCB photos of another unit show an nRF7002 companion. On **our** unit `device list` shows **no Wi-Fi device** (no nrf7002/QSPI node), and the boot log's `wifi:0` is only the init return code. So Wi-Fi is dormant here, and audio leaves only over BLE (or USB, via the reads below). Keep `server_name`/`ingest_token` empty.
@@ -155,7 +155,15 @@ What it buys: anything the app core can do (direct PDM/I²S mic capture, our own
 ---
 
 ## 5. Backup produced (`dumps/flash/`, gitignored)
-*In progress (resumable):* FICR and UICR are done, and the app region was at 144/256 chunks when this was written. On completion, `dumps/flash/manifest.json` and `SHA256SUMS` hold per-image sha256 plus the magic check (`0x96F3B83D` at `0x14000`, already confirmed live). Resume at any time with `.venv/bin/python tools/usb/dump_flash.py`; completed 4 KiB chunks are skipped.
+**Complete 2026-12-17** (`tools/usb/dump_flash.py`: about 75 min of word reads across several pause/resume cycles; resumability worked). Spot-verified by re-reading 64 random words per image from the live device: 0 mismatches.
+
+| image | bytes | sha256 |
+|---|---:|---|
+| `app_00000000-00100000.bin` | 1,048,576 | `35e53f26030646a477e7f0ac6f79ae94fc08eb757a90782debb99ea39bfe19a2` |
+| `ficr_00ff0000-00ff1000.bin` | 4,096 | `e97aa4e004e2e23be05cf1c65d3e7e8b0fa83c7232d096f05c0d60719d3c1f25` |
+| `uicr_00ff8000-00ff9000.bin` | 4,096 | `99e831b4cfa95a3aa04401c9af70c0cb18b538a7399890a729ddcf2e057a5257` |
+
+Checks: app magic `0x96F3B83D` at `0x14000` ✓; app SP/reset `0x200359E0`/`0x00035011`; MCUboot SP `0x2004F860`. Bootloader `0x0–0x14000` = retail loader `bd35f61d…`. The app slot is **byte-identical** to axAilotl's archived `pendant-1.1.5-signed-app-0x14000-0x93D43.bin` (523,587 B). Net-core flash is not included: it's unreadable from the app core (§2a). `manifest.json` and `SHA256SUMS` are in `dumps/flash/`.
 
 ---
 
