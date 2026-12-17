@@ -16,6 +16,7 @@ The command descriptor at `0x780F8` points to field data at `0x78190` and a subm
 | 16 | `82 01` | `0x20660` / `0x77EA0` | **SetDebugFeatures**. Bools 1–4 and 6–9. Field 5 is a one-byte stored enum/varint. Saves capture and beamform config, applies debug controls via `0x20D78` and `0x232B0`. The later schema's field 10 is absent. This descriptor is also used in DeviceInfo. |
 | 19 | `9A 01` | `0x207A8` / `0x77DFC` | **ConnectToWifi**, empty. Logs the request and falls through to the generic ack path. No Wi-Fi connect call in this case. |
 | 20 | `A2 01` | `0x20830` / `0x77DDC` | **ConnectToBackend**, empty. Clears both BLE download flags via `0x67240 -> 0x22A40` and persists sync mode 3. Backend connection success is unverified. |
+| 21 | `AA 01` | `0x208A8` / `0x77DBC` | **GetDeviceStatus**, empty. Builds DeviceStatus, reply field 5. The DeviceStatus descriptor at `0x783C4` contains fields 1–9. |
 | 22 | `B2 01` | `0x20866` / `0x77D8C` | **SetServerInfo**. Field 1 URL, 33-byte buffer. Field 2 port string, 6-byte buffer. Copies both, saves config and can send a status update. |
 | 23 | `BA 01` | `0x20856` / `0x77D6C` | **DisconnectWifi**, empty. Logs the request and falls through to the generic ack path. No Wi-Fi disconnect call in this case. |
 | 24 | `C2 01` | `0x207BA` / `0x77D48` | **SetVADThreshold**. Field 1 uint32 ms. Values below 1000 take the error path. Accepted values go to config +`0x60`, save and branch to the reboot at `0x207D0 -> 0x1B884`. |
@@ -77,3 +78,9 @@ The archived app image and the bootloader images are separate inputs. I checked 
 | Failure state | NET B0N `0x01002680`, callers at `0x01000622` and `0x0100065C` | The helper writes the failure state and returns. These two callers immediately spin at `0x01000626` or `0x01000660`. |
 
 PCD writes in place. The archive also identifies the shared erase sector at `0x01008000` as a risk to provisioning near `0x010085A8` during NET updates. Treat that as a source/code inference. The SWD workflow stages B0N, provision and radio together and uses neither PCD nor the NAND secondary. See the archive's `bootloader/NET-CORE-UPDATE.md` for its separate hardware evidence and [the own firmware plan](astra-firmware-plan.md) for the intended first install.
+
+## Offline closeout
+
+- The built NCS v3.4.0 RePendant APP uses slot `0x20000`. The archived stock APP uses `0x14000`. The built APP's signed HEX and BIN carry the same signed payload and independently generated ECDSA signatures. Both signatures verified against the embedded loader key.
+- The built HCI validation record starts at `0x01027414` and occupies 176 bytes. Its first two magic words are `0x281EE6DE` and `0x86518483`. The HCI signature and the 16-byte key hash in B0N provisioning verified against the owner NET public key.
+- Offline fixtures verified the six-region backup manifest, rejection of corrupted snapshots and populated flash words, NET-before-APP programming order, the APP SPU write gate and full readback comparisons. Physical SWD access, programming and boot remain unverified. See the [SWD toolkit](../tools/swd/README.md).
