@@ -16,9 +16,9 @@ Win state, in order:
    which validates and boots our signed app at `0x14000`.
 3. **Own the rest of the device** — IN PROGRESS (2026-12-18): app-side retention
    recovery trigger, own net-core image + app/net-core IPC/recovery policy, local
-   PDM microphone capture, AND live Opus 1.6.1 fixed-point encoding are done and
-   hardware-verified; NEXT: local audio protobuf/storage/streaming and nRF7002
-   Wi-Fi plumbing.
+   PDM microphone capture, live Opus 1.6.1 fixed-point encoding, AND durable
+   OPNDOP1 segment framing/storage are done and hardware-verified; NEXT: local
+   audio protobuf transport/encryption/streaming and nRF7002 Wi-Fi plumbing.
 
 The software-only pre-lock bridge was **zcbor recursion → idle exception-frame
 hijack → SRAM shellcode → NVMC loader rewrite**, proven in Renode/Unicorn and then
@@ -301,12 +301,12 @@ executed on the device over serial recovery. See
 
 - **Loader:** our 53,672 B custom MCUboot at `0x0–0x13FFF` (sha256
   `fee2b4dc…d010`, our fresh local EC-P256 key). Stock loader replaced on-device.
-- **App:** our 326,567 B signed app at `0x14000` (sha256
-  `4ffa1ea4…d735`), USB CDC shell, VID:PID `2FE3:0111`,
+- **App:** our 333,927 B signed app at `0x14000` (sha256
+  `9a7340ad…db61`), USB CDC shell, VID:PID `2FE3:0111`,
   product `Pendant Own App`, manufacturer `Pendant Local`. On
   `/dev/cu.usbmodem1101` (serial `CEEC651DF709FDA6`), boot banner
   `PENDANT_OWN_APP boot: usb_enable=0`, `uart:~$` shell answers (`help`:
-  date/device/devmem/kernel/shell/recovery/netstatus/netupdate/micaudio/micaudio_opus/...).
+  date/device/devmem/kernel/shell/recovery/netstatus/netupdate/micaudio/micaudio_opus/micsegment/...).
   Shell `recovery` command enters our loader recovery `2FE3:0110`
   (`docs/evidence/device-recovery-trigger-2026-12-18.md`); app startup reserves
   SRAM `0x20000000..0x20001FFF` for PCD, configures SPU EXTDOMAIN Secure / PCD
@@ -319,7 +319,14 @@ executed on the device over serial recovery. See
   `micaudio_opus [ms] [celt|voip] [dump]` (default CELT low-delay, 16 kHz mono,
   24 kbit/s CBR, 60-byte packets, ~13.8 ms/frame); host libopus decoded all 10
   packets of a 200 ms capture to 3200 samples with matching packet hash
-  (`docs/evidence/device-audio-opus-2026-12-18.md`).
+  (`docs/evidence/device-audio-opus-2026-12-18.md`). `micsegment [ms] | list |
+  read <seq> [dump]` builds OPNDOP1 v1 segments (80-byte header + 60-byte packet
+  records + lookahead flush packet) and stores them durably in the app-only
+  internal-flash `pendant_storage` partition `0x90000..0xFFFFF` (56 × 8 KiB slots,
+  CRC-protected commit header + readback verification); `seq=1` (828 B) and
+  `seq=2` (6,948 B) survived `kernel reboot`, host libopus decoded the stored
+  segment to exactly 3,200 trimmed samples with matching CRC
+  (`docs/evidence/device-audio-segment-store-2026-12-18.md`).
 - **Net core:** our own 20,844 B net-core Zephyr app at `0x01008800` plus own-key
   validation block = 21,020 B (`build/custom-net/signed_by_b0_net.bin`), flashed
   via stock B0N PCD from app shell `netupdate` (`pcd DONE`, 21,020 B staged);
@@ -372,13 +379,16 @@ executed on the device over serial recovery. See
   `docs/firmware-re-static.md`) for protocol-compatible pieces where needed.
 - **Wi-Fi (nRF7002):** understand/initialize the nRF7002 path without vendor cloud;
   vendor recovery Wi-Fi image exists in `refs/axAilotl__…/recovery/` for reference.
-- **Local audio — capture + Opus encode DONE (2026-12-18):** PDM microphone
-  capture (`micaudio`) and live Opus 1.6.1 fixed-point encoding (`micaudio_opus`,
-  default CELT low-delay 60-byte packets, ~13.8 ms/frame, host-decoded 320/320
-  samples per packet) are hardware-verified
+- **Local audio — capture + Opus + durable segment storage DONE (2026-12-18):**
+  PDM capture (`micaudio`), live Opus 1.6.1 fixed-point encoding (`micaudio_opus`,
+  CELT low-delay, ~13.8 ms/frame), `OPNDOP1` v1 segment framing, and durable
+  internal-flash storage (`micsegment`, 56 × 8 KiB slots at `0x90000..0xFFFFF`)
+  are hardware-verified, including reboot persistence and host libopus decode of
+  the stored segment to 3,200 trimmed samples with matching CRC
   (`docs/evidence/device-local-audio-2026-12-18.md`,
-  `docs/evidence/device-audio-opus-2026-12-18.md`). NEXT audio work:
-  protobuf/segment framing, durable flash/NAND storage, and local streaming.
+  `docs/evidence/device-audio-opus-2026-12-18.md`,
+  `docs/evidence/device-audio-segment-store-2026-12-18.md`). NEXT audio work:
+  protobuf/BLE sync transport, HPKE segment encryption, and local streaming.
 - **Recovery safety — DONE (2026-12-18):** app shell `recovery` command sets nRF
   GPREGRET1 retention boot-mode and resets; our loader clears it and enters CDC
   recovery `2FE3:0110`. Verified hardware update cycle: old-app devmem+reboot →
@@ -394,7 +404,8 @@ executed on the device over serial recovery. See
   `docs/evidence/device-recovery-trigger-2026-12-18.md`,
   `docs/evidence/device-net-core-owned-2026-12-18.md`,
   `docs/evidence/device-local-audio-2026-12-18.md`,
-  `docs/evidence/device-audio-opus-2026-12-18.md`
+  `docs/evidence/device-audio-opus-2026-12-18.md`,
+  `docs/evidence/device-audio-segment-store-2026-12-18.md`
 - Exploit: `docs/zcbor-idle-hijack-exploit.md`, `docs/prelock-exploit-payload-plan.md`,
   `build/exploit-final-sim/`, `build/zcbor-exploit/`, `build/exploit-payload/`
 - Adversarial verification: `docs/adversarial-verify-idle-frame-exploit-2026-12-18.md`
