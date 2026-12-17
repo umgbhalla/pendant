@@ -19,11 +19,11 @@ Win state, in order:
    PDM microphone capture, live Opus 1.6.1 fixed-point encoding, durable
    OPNDOP1 segment framing/storage, RFC 9180 HPKE sealing of stored segments,
    live local protobuf-framed streaming over USB, stored-page
-   FlashPage/StorageBufferMsg protobuf sync over USB, AND minimal nRF7002
-   WLAN power/QSPI/RPU initialization/register probe are done and
-   hardware-verified; NEXT: full nRF7002 Wi-Fi driver/firmware/scan-connect
-   plumbing and BLE GATT transport (needs net-core BLE controller + host stack
-   size work).
+   FlashPage/StorageBufferMsg protobuf sync over USB, AND nRF7002 scan-only
+   Wi-Fi driver + RPU firmware patch + live `wlanscan` are done and
+   hardware-verified; NEXT: nRF7002 system/STA + WPA association/local transport
+   and BLE GATT transport (needs net-core BLE controller + host stack RAM/flash
+   budget).
 
 The software-only pre-lock bridge was **zcbor recursion → idle exception-frame
 hijack → SRAM shellcode → NVMC loader rewrite**, proven in Renode/Unicorn and then
@@ -306,12 +306,12 @@ executed on the device over serial recovery. See
 
 - **Loader:** our 53,672 B custom MCUboot at `0x0–0x13FFF` (sha256
   `fee2b4dc…d010`, our fresh local EC-P256 key). Stock loader replaced on-device.
-- **App:** our 371,598 B signed app at `0x14000` (sha256
-  `d204c9fa…ac98`), USB CDC shell, VID:PID `2FE3:0111`,
+- **App:** our 447,419 B signed app at `0x14000` (sha256
+  `325a7466…a798b`), USB CDC shell, VID:PID `2FE3:0111`,
   product `Pendant Own App`, manufacturer `Pendant Local`. On
   `/dev/cu.usbmodem1101` (serial `CEEC651DF709FDA6`), boot banner
   `PENDANT_OWN_APP boot: usb_enable=0`, `uart:~$` shell answers (`help`:
-  date/device/devmem/kernel/shell/recovery/netstatus/netupdate/micaudio/micaudio_opus/micsegment/micstream/micsync/wlanprobe/...).
+  date/device/devmem/kernel/shell/recovery/netstatus/netupdate/micaudio/micaudio_opus/micsegment/micstream/micsync/wlanscan/...).
   Shell `recovery` command enters our loader recovery `2FE3:0110`
   (`docs/evidence/device-recovery-trigger-2026-12-18.md`); app startup reserves
   SRAM `0x20000000..0x20001FFF` for PCD, configures SPU EXTDOMAIN Secure / PCD
@@ -355,8 +355,16 @@ executed on the device over serial recovery. See
   P0.23) and `wlanprobe` runs NCS `NRF70_BUSLIB` power→QSPI→RPU wake→register
   probe→power-off: `init=0 qspi=0 enable=0`, `rdsr0=0x42`, all six sysbus
   registers match nRF7002 defaults, `powered_off=1`
-  (`docs/evidence/device-wifi-nrf7002-probe-2026-12-18.md`). Full RPU
-  firmware/driver/WPA stack remains next.
+  (`docs/evidence/device-wifi-nrf7002-probe-2026-12-18.md`). Scan-only
+  `nrf_wifi` driver + `scan_only/nrf70.bin` RPU patch + `wlan0` offloaded
+  interface are now enabled via `SB_CONFIG_WIFI_NRF70=y` /
+  `SB_CONFIG_WIFI_NRF70_SCAN_ONLY=y` and minimal networking config; `wlanscan`
+  returned 10-15 real 2.4/5 GHz BSSes per run with `scan_status=0 scan_done=1
+  rc=0` (`docs/evidence/device-wifi-nrf7002-scan-2026-12-18.md`). Footprint:
+  flash 447,268/507,738 B (88.09%), RAM 426,108/450,560 B (94.57%) after
+  sharing segment scratch/single sync envelope buffer (recovered 16,320 B RAM
+  from 98.20%); +75,820 B flash / +42,496 B RAM vs no-Wi-Fi app. Full
+  system/STA + WPA association/local transport remains next.
 - **Net core:** our own 20,844 B net-core Zephyr app at `0x01008800` plus own-key
   validation block = 21,020 B (`build/custom-net/signed_by_b0_net.bin`), flashed
   via stock B0N PCD from app shell `netupdate` (`pcd DONE`, 21,020 B staged);
@@ -407,13 +415,17 @@ executed on the device over serial recovery. See
   config/transport; use the reconstructed vendor source map
   (`docs/vendor-app-source-recovery.md`, `docs/ble-protocol.md`,
   `docs/firmware-re-static.md`) for protocol-compatible pieces where needed.
-- **Wi-Fi (nRF7002) — bus/power/QSPI init DONE (2026-12-18):** app overlay uses
-  nRF7002 DK pinout; `wlanprobe` powers BUCKEN/IOVDD, initializes 24 MHz quad
-  QSPI, wakes RPU and reads `RDSR0=0x42` + six expected sysbus registers, then
-  powers off (`docs/evidence/device-wifi-nrf7002-probe-2026-12-18.md`). NEXT:
-  load the RPU firmware patch and bring up the minimal `nrf_wifi` scan/driver or
-  full local-network path within the flash/RAM budget (patch ~87 KB; heaps
-  ~28 KB scan-only / ~150 KB system mode).
+- **Wi-Fi (nRF7002) — scan-only driver + RPU patch DONE (2026-12-18):** app
+  overlay uses nRF7002 DK pinout; `wlanscan` with the NCS `nrf_wifi` scan-only
+  driver + `scan_only/nrf70.bin` RPU firmware patch returned real 2.4/5 GHz APs
+  on hardware (`scan_status=0 scan_done=1 rc=0`, 10-15 results per run)
+  (`docs/evidence/device-wifi-nrf7002-scan-2026-12-18.md`; earlier
+  `wlanprobe` bus verification in
+  `docs/evidence/device-wifi-nrf7002-probe-2026-12-18.md`). Footprint trimmed
+  to flash 88.09% / RAM 94.57% (24,452 B free) by sharing segment scratch and
+  using one sync envelope buffer. NEXT: system/STA mode + WPA association and
+  local network transport, which needs further RAM/flash planning (system mode
+  driver heaps ~150 KB vs scan-only ~28 KB).
 - **Local audio — capture + Opus + durable storage + HPKE + live protobuf stream DONE (2026-12-18):**
   PDM capture (`micaudio`), live Opus 1.6.1 fixed-point encoding (`micaudio_opus`,
   CELT low-delay, ~13.8 ms/frame), `OPNDOP1` v1 segment framing, durable
@@ -452,7 +464,8 @@ executed on the device over serial recovery. See
   `docs/evidence/device-audio-hpke-encryption-2026-12-18.md`,
   `docs/evidence/device-audio-stream-protobuf-2026-12-18.md`,
   `docs/evidence/device-audio-flashpage-sync-2026-12-18.md`,
-  `docs/evidence/device-wifi-nrf7002-probe-2026-12-18.md`
+  `docs/evidence/device-wifi-nrf7002-probe-2026-12-18.md`,
+  `docs/evidence/device-wifi-nrf7002-scan-2026-12-18.md`
 - Exploit: `docs/zcbor-idle-hijack-exploit.md`, `docs/prelock-exploit-payload-plan.md`,
   `build/exploit-final-sim/`, `build/zcbor-exploit/`, `build/exploit-payload/`
 - Adversarial verification: `docs/adversarial-verify-idle-frame-exploit-2026-12-18.md`
