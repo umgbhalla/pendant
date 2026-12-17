@@ -28,6 +28,12 @@ Device CEEC651DF709FDA6, fw 1.1.5, nRF5340. All values read with `devmem <addr> 
 | FICR.DEVICEID[0] 0x00FF0204 | 0xf709fda6 |
 | FICR.DEVICEID[1] 0x00FF0208 | 0xceec651d → device id CEEC651DF709FDA6 ✓ |
 
+## Backups captured (dumps/unit-state/, gitignored)
+- mcuboot slots: app_primary(id5)=1.1.5+0 522924 magic good; **app_secondary(id3)=1.1.5+0 522924 (valid fallback copy on NAND)**; net_secondary(id9)=76.118.7+489036 size 0 (empty).
+- crypto device pubkey (P-256): BI1dH964J4UCAYdbNsqF7KfNAFKTO8k9z3V+PwARxbAUc4Pa6y7eiZY/fOse7USAJ2lR/VJp0GhzyU+7N/l2kHQ= ; no server key (audio encryption off → plaintext).
+- config list (vad 5000ms, led 78, allow_recording_on_usb false, sync_mode 0, …), bt keys, FTL journal (2048 blocks, log2_ppb=6), flash status (chips 02+04 good, 01+03 Err -3).
+- Full flash image backup still pending a SWD probe (proper brick-insurance) — see docs/flashing-runbook.md.
+
 ## Side note
 The BLE verify test (set_time + get_status) started a recording session (log: "Recording state set to RECORDING", session 255) and bonded this Mac (FC:B2:14:3C:E3:A9, level 2, bonded:1). Harmless — records to flash as normal.
 

@@ -1,0 +1,176 @@
+=== dev ver
+tting charge LED (AMBER)
+uart:~$ [17:48:53.480,529] <inf> scheduler_ble: Recording while charging, LED alternating colors
+uart:~$ uart:~$ uart:~$ dev ver
+APP-VERSION: 1.1.5 0e21a768aec0
+uart:~$ [17:49:32.242,523] <inf> storage: Session num:282 started with err:0
+uart:~$ [17:49:32.242,645] <inf> scheduler_ble: Recording state set to NOT_RECORDING
+uart:~$ [17:49:32.242,675] <inf> scheduler_ble: Setting charge LED (AMBER)
+uart:~$ [17:49:32.242,675] <inf> scheduler_ble: Recording while charging, LED alternating colors
+uart:~$ uart:~$ 
+=== mcuboot_info stored_images_info
+mcuboot_info stored_images_info
+uart:~$ [17:49:34.256,530] <inf> mcuboot_info: mcuboot info:
+uart:~$ [17:49:34.256,561] <inf> mcuboot_info: app_primary area (id: 5):
+uart:~$ [17:49:34.256,561] <inf> mcuboot_info: version: 1.1.5+0, image_size: 522924
+uart:~$ [17:49:34.258,209] <inf> mcuboot_info: app_secondary area (id: 3):
+uart:~$ [17:49:34.258,209] <inf> mcuboot_info: version: 1.1.5+0, image_size: 522924
+uart:~$ [17:49:34.259,826] <inf> mcuboot_info: net_secondary area (id: 9):
+uart:~$ [17:49:34.259,857] <inf> mcuboot_info: version: 76.118.7+489036, image_size: 0
+uart:~$ [17:49:34.820,281] <inf> storage: Session num:283 started with err:0
+uart:~$ [17:49:34.821,441] <inf> scheduler_ble: Recording state set to RECORDING
+uart:~$ [17:49:34.821,472] <inf> scheduler_ble: Setting charge LED (AMBER)
+uart:~$ [17:49:34.821,502] <inf> scheduler_ble: Recording while charging, LED alternating colors
+uart:~$ uart:~$ 
+=== mcuboot
+mcuboot
+swap type: none
+confirmed: 0
+
+primary area (5):
+  version: 1.1.5+0
+  image size: 522924
+  magic: good
+  swap type: none
+  copy done: unset
+  image ok: unset
+
+failed to read secondary area (3) header: -5
+uart:~$ [17:49:36.262,359] <inf> mcuboot_util: Image index: 0, Swap type: none
+uart:~$ uart:~$ 
+=== config list
+config list
+server_name: 
+port_num: 
+upload_method: STREAM
+upload_period_sec: 300
+ingest_token: 
+should_store_raw_mic_data: false
+beamforming_direction: 0
+should_output_manual_beamforming: false
+should_output_uncompressed_beamforming: false
+should_output_raw_pdm_data: false
+should_output_raw_omni_data: false
+vad_threshold_ms: 5000
+led_brightness: 78
+allow_recording_on_usb: false
+sync_mode: 0
+show_vad_status_led: false
+show_debug_led: false
+uart:~$ 
+=== settings list
+settings list
+its/0000000000000101
+bt/name
+bt/hash
+bt/keys/fcb2143ce3a90
+bt/ccc/fcb2143ce3a90
+bt/sc/fcb2143ce3a90
+uart:~$ 
+=== settings read string bt/name
+settings read string bt/name
+Value is not a string
+uart:~$ 
+=== crypto get_keys
+crypto get_keys
+Device public key: BI1dH964J4UCAYdbNsqF7KfNAFKTO8k9z3V+PwARxbAUc4Pa6y7eiZY/fOse7USAJ2lR/VJp0GhzyU+7N/l2kHQ=
+No server public key
+uart:~$ 
+=== flash status
+flash status
+uart:~$ [17:49:46.381,347] <inf> spi_nand: 
+            FLASH STATUS
+uart:~$ [17:49:46.381,347] <inf> spi_nand: --------------------------------------
+uart:~$ [17:49:46.381,347] <inf> spi_nand: | CHIP ID        | STATUS | RET CODE |
+uart:~$ [17:49:46.381,378] <inf> spi_nand: --------------------------------------
+uart:~$ [17:49:46.381,408] <err> spi_nand: | Flash Chip 01  | FAILED | Err: -3  |
+uart:~$ [17:49:46.381,408] <inf> spi_nand: --------------------------------------
+uart:~$ [17:49:46.381,469] <inf> spi_nand: | Flash Chip 02* | Good   | Ok: 00   |
+uart:~$ [17:49:46.381,469] <inf> spi_nand: --------------------------------------
+uart:~$ [17:49:46.381,500] <err> spi_nand: | Flash Chip 03  | FAILED | Err: -3  |
+uart:~$ [17:49:46.381,500] <inf> spi_nand: --------------------------------------
+uart:~$ [17:49:46.398,162] <inf> spi_nand: | Flash Chip 04  | Good   | Ok: 00   |
+uart:~$ [17:49:46.398,162] <inf> spi_nand: --------------------------------------
+
+uart:~$ uart:~$ 
+=== ftl status
+[17:49:47.352,844] <inf> storage: Session num:284 started with err:0
+uart:~$ [17:49:47.352,935] <inf> scheduler_ble: Recording state set to NOT_RECORDING
+uart:~$ [17:49:47.352,996] <inf> scheduler_ble: Setting charge LED (AMBER)
+uart:~$ [17:49:47.352,996] <inf> scheduler_ble: Recording while charging, LED alternating colors
+uart:~$ uart:~$ ftl status
+
+Journal Status:
+Config: lo2_page_size=12, log2_ppb=6, num_blocks=2048
+Page Buff Addr: 
+log_ppc: 4
+epoc: 11
+flags: 0
+bb_current=0, bb_last=0
+tail_sync=65757, tail=65757, head=76256, root=76254
+recover_next=-1, recover_root=-1, recover_meta=-1
+gc_ratio=4, count=9158
+uart:~$ 
+=== ftl get_size
+ftl get_size
+FTL Journal Capacity: 122820 Pages
+FTL Journal Size: 9842 Pages
+FTL Map Capacity: 97744 Pages
+FTL Map Size: 9158 Pages
+uart:~$ 
+=== battery info
+battery info
+3897 mV  81 mA  36 C  30%  230 mAh
+uart:~$ 
+=== storage status
+storage status
+@START
+@DEVICE_ID 14910403645689953702
+@DEVICE_HEX_ID CEEC651DF709FDA6
+@TIME 1797507226
+@STORAGE_VERSION 4
+@STORAGE_INSTANCE 9576203003174713918
+@STORAGE_RUN 2
+@STORAGE_SESSION 285
+@OLDEST 0
+@NEWEST 9154
+@FREE_PAGES 86077
+@TOTAL_PAGES 95232
+@END
+uart:~$ [17:49:54.019,134] <inf> storage: Session num:285 started with err:0
+uart:~$ [17:49:54.020,324] <inf> scheduler_ble: Recording state set to RECORDING
+uart:~$ [17:49:54.020,355] <inf> scheduler_ble: Setting charge LED (AMBER)
+uart:~$ [17:49:54.020,355] <inf> scheduler_ble: Recording while charging, LED alternating colors
+uart:~$ uart:~$ 
+=== storage state
+storage state
+
+Storage State:
+  version=4
+  instance=0x84e581e4fd41fa3e
+  run=2
+  timestamp=1797507226
+  sync_count=8092
+  session=285
+
+Storage Area 0:
+  type=0
+  start_page=0, num_page=16
+  seq=0
+  page_oldest=0
+  page_newest=0
+
+Storage Area 1:
+  type=2
+  start_page=512, num_page=256
+  seq=0
+  page_oldest=0
+  page_newest=0
+
+Storage Area 2:
+  type=2
+  start_page=768, num_page=95232
+  seq=9156
+  page_oldest=0
+  page_newest=9156
+uart:~$ 

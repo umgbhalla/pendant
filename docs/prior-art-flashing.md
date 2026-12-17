@@ -49,10 +49,6 @@ Button P1.05 (active low) · LED R P0.26 G P0.27 B P0.25 (PWM 500µs) · PDM mic
 - Full stock restore is **unproven** by anyone (net-core firmware not preserved). Keep a backup, keep SWD recovery available.
 - grok live-search pass for X/Discord intel appended below.
 
-## grok live search (2026-12-17)
+## grok live search
 
-Error: Internal error: {
-  "message": "API error (status 402 Payment Required): Grok Build usage balance exhausted",
-  "http_status": 402
-}
-[exit 1]
+grok Build balance exhausted (402) — not run. Top up to use its X/Discord search.
