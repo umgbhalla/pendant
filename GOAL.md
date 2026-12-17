@@ -18,9 +18,10 @@ Win state, in order:
    recovery trigger, own net-core image + app/net-core IPC/recovery policy, local
    PDM microphone capture, live Opus 1.6.1 fixed-point encoding, durable
    OPNDOP1 segment framing/storage, RFC 9180 HPKE sealing of stored segments,
-   AND live local protobuf-framed audio streaming over USB are done and
-   hardware-verified; NEXT: stored-page protobuf/BLE sync transport and nRF7002
-   Wi-Fi plumbing.
+   live local protobuf-framed streaming over USB, AND stored-page
+   FlashPage/StorageBufferMsg protobuf sync over USB are done and
+   hardware-verified; NEXT: BLE GATT transport (needs net-core BLE controller)
+   and nRF7002 Wi-Fi plumbing.
 
 The software-only pre-lock bridge was **zcbor recursion → idle exception-frame
 hijack → SRAM shellcode → NVMC loader rewrite**, proven in Renode/Unicorn and then
@@ -303,12 +304,12 @@ executed on the device over serial recovery. See
 
 - **Loader:** our 53,672 B custom MCUboot at `0x0–0x13FFF` (sha256
   `fee2b4dc…d010`, our fresh local EC-P256 key). Stock loader replaced on-device.
-- **App:** our 361,947 B signed app at `0x14000` (sha256
-  `769fb723…70d5`), USB CDC shell, VID:PID `2FE3:0111`,
+- **App:** our 364,343 B signed app at `0x14000` (sha256
+  `67c4eb35…7968`), USB CDC shell, VID:PID `2FE3:0111`,
   product `Pendant Own App`, manufacturer `Pendant Local`. On
   `/dev/cu.usbmodem1101` (serial `CEEC651DF709FDA6`), boot banner
   `PENDANT_OWN_APP boot: usb_enable=0`, `uart:~$` shell answers (`help`:
-  date/device/devmem/kernel/shell/recovery/netstatus/netupdate/micaudio/micaudio_opus/micsegment/micstream/...).
+  date/device/devmem/kernel/shell/recovery/netstatus/netupdate/micaudio/micaudio_opus/micsegment/micstream/micsync/...).
   Shell `recovery` command enters our loader recovery `2FE3:0110`
   (`docs/evidence/device-recovery-trigger-2026-12-18.md`); app startup reserves
   SRAM `0x20000000..0x20001FFF` for PCD, configures SPU EXTDOMAIN Secure / PCD
@@ -340,7 +341,13 @@ executed on the device over serial recovery. See
   opus_packet/frame_sizes=[320]) using a bounded worker-to-shell queue; a 1000 ms
   capture sent 50/50 frames with ~20.1 ms receive spacing and host generated
   protobuf + libopus decoded 16,000 samples
-  (`docs/evidence/device-audio-stream-protobuf-2026-12-18.md`).
+  (`docs/evidence/device-audio-stream-protobuf-2026-12-18.md`). `micsync [seq]`
+  serializes stored plaintext `OPNDOP1` segments as stock-schema
+  `PendantAllMsg.storage_buffer` wrapping `FlashPage`/`Chunk`/`PendantAudioData`
+  with storage-session start/stop markers and one audio chunk per stored packet;
+  all 3 plaintext pages (123 packets) parsed with the generated bindings,
+  seq1 packets matched the stored OPNDOP1 byte-for-byte, and host libopus decoded
+  39,360 samples (`docs/evidence/device-audio-flashpage-sync-2026-12-18.md`).
 - **Net core:** our own 20,844 B net-core Zephyr app at `0x01008800` plus own-key
   validation block = 21,020 B (`build/custom-net/signed_by_b0_net.bin`), flashed
   via stock B0N PCD from app shell `netupdate` (`pcd DONE`, 21,020 B staged);
@@ -406,9 +413,11 @@ executed on the device over serial recovery. See
   `docs/evidence/device-audio-opus-2026-12-18.md`,
   `docs/evidence/device-audio-segment-store-2026-12-18.md`,
   `docs/evidence/device-audio-hpke-encryption-2026-12-18.md`,
-  `docs/evidence/device-audio-stream-protobuf-2026-12-18.md`). NEXT audio work:
-  stored-page `FlashPage`/`StorageBufferMsg` protobuf sync transport, BLE GATT
-  transport (needs net-core BLE controller), and recipient-key enrollment UX.
+  `docs/evidence/device-audio-stream-protobuf-2026-12-18.md`,
+  `docs/evidence/device-audio-flashpage-sync-2026-12-18.md`). NEXT audio work:
+  BLE GATT transport for the same `StorageBufferMsg`/`RealTimeAudioData` frames
+  (needs net-core BLE controller), recipient-key enrollment UX, and optional
+  mapping of HPKE kind=2 containers to stock AES-GCM `EncryptedBytes`.
 - **Recovery safety — DONE (2026-12-18):** app shell `recovery` command sets nRF
   GPREGRET1 retention boot-mode and resets; our loader clears it and enters CDC
   recovery `2FE3:0110`. Verified hardware update cycle: old-app devmem+reboot →
@@ -427,7 +436,8 @@ executed on the device over serial recovery. See
   `docs/evidence/device-audio-opus-2026-12-18.md`,
   `docs/evidence/device-audio-segment-store-2026-12-18.md`,
   `docs/evidence/device-audio-hpke-encryption-2026-12-18.md`,
-  `docs/evidence/device-audio-stream-protobuf-2026-12-18.md`
+  `docs/evidence/device-audio-stream-protobuf-2026-12-18.md`,
+  `docs/evidence/device-audio-flashpage-sync-2026-12-18.md`
 - Exploit: `docs/zcbor-idle-hijack-exploit.md`, `docs/prelock-exploit-payload-plan.md`,
   `build/exploit-final-sim/`, `build/zcbor-exploit/`, `build/exploit-payload/`
 - Adversarial verification: `docs/adversarial-verify-idle-frame-exploit-2026-12-18.md`
