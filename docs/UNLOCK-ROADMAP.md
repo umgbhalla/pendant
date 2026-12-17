@@ -38,3 +38,8 @@ Own MCUboot (our key) + own app firmware + own net firmware + bind the nRF7002 �
 
 ## Note on method
 Stages 0–2 and all RE/docs are done openly and committed. The pure-software persistence route (Vector B) and further implant tooling are dual-use and will trip model safety classifiers; they are only ever pursued in the open, never by relaunching/narrowing prompts to evade a flag. The cheapest real unlock is the $4 probe, not defeating a classifier.
+
+## Probe-free firmware-behaviour control (PROVEN 2026-12-17)
+The vendor's own `SetDebugFeatures` (BLE tag 16) is fully owner-controllable over the USB shell — no probe, no exploit. Live-verified: beamforming manual+direction set and reverted. Controls raw PCM/PDM capture, mic-array steering, USB recording, VAD gate, sync mode, LEDs. These persist across reboot (settings, not image). See [config-fields.md](config-fields.md) (deep per-field reference) and [firmware-mods.md](firmware-mods.md) (recipes).
+
+This closes the *behaviour* side of ownership probe-free. Only firmware **image** replacement (survives power-cycle) remains probe-gated by the SPU loader lock.
