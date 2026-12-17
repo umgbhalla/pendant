@@ -30,7 +30,11 @@ Kernel facts that shape the design:
 - No MPU stack guard (MPU regions 2–3 empty while the shell thread runs) and no userspace, so a plain RAM stack is fine.
 - Tick rate is 32768 Hz, and the watchdog (`watchdog@18000`) is fed by the firmware. A thread that sleeps doesn't starve it.
 
-## 2. Bulk loader: `devmem load`, not word writes
+## 2. Bulk loader
+
+> **Measured 2026-12-17 (see [resident-thread-proof.md](resident-thread-proof.md)): `devmem load` bypass consumes about 1 char per shell poll on 1.1.5 (exact only at ≥20 ms/char ≈ 25 B/s; faster pacing silently drops chars). `loader.py` therefore uses verified `devmem <a> 32 <v>` word writes (≈74 B/s). The section below is kept as the protocol reference.**
+
+### `devmem load` protocol (reference)
 
 `devmem load` **does not use getopt**: it parses `-e` by hand. So it is unaffected by the stale-`optind` bug, and the stock strings "Loading... press ctrl-x ctrl-q to escape" / "Number of bytes read: %d" are present.
 

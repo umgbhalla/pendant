@@ -34,7 +34,7 @@ REGS_OK = {VTOR, RBAR, ISER1, ICER1, STIR, S.DATA['getopt_state.optind'][0], S.D
 FORBIDDEN = [(0x00000000, 0x00100000), (0x00FF0000, 0x01000000), (0x01000000, 0x01040000),
              (0x50039000, 0x5003A000), (0x40039000, 0x4003A000), (0x50003000, 0x50004000)]
 CHUNK_HEX = 64          # hex chars per write in bypass mode (RX ring ~128 B); tune empirically
-CHUNK_PAUSE = 0.02
+CHUNK_PAUSE = 0.05
 
 
 def check_addr(a: int, n: int = 4):
@@ -66,10 +66,26 @@ class Plan:
                     raise SystemExit('verify failed at 0x%x: 0x%x != 0x%x' % (a, got, v))
 
     def load(self, a, data: bytes):
-        """devmem load -e: bytes land in send order (little-endian image bytes as-is)."""
+        """Word-write loader (measured 2026-12-17: 'devmem load' bypass on 1.1.5 consumes only
+        ~1 char per shell poll, i.e. ~25 B/s with 20 ms/char pacing and silent drops if faster,
+        so plain 'devmem <a> 32 <v>' writes (~74 B/s) are used instead). Verified by readback."""
+        check_addr(a, len(data))
+        data = data + bytes(-len(data) % 4)
+        words = struct.unpack('<%dI' % (len(data) // 4), data)
+        print('  %d x devmem 0x%x.. 32 <word>  (+readback verify)' % (len(words), a))
+        if not self.execute:
+            return
+        for i, w in enumerate(words):
+            self.sh.cmd('devmem 0x%x 32 0x%x' % (a + 4 * i, w))
+        got = self.sh.read_words([a + 4 * i for i in range(len(words))])
+        bad = [i for i, w in enumerate(words) if got.get(a + 4 * i) != w]
+        if bad:
+            raise SystemExit('load verify mismatch at word %s' % bad[:8])
+
+    def load_bypass(self, a, data: bytes):
+        """devmem load -e (unreliable on 1.1.5; kept for reference, needs >=20 ms per char)."""
         check_addr(a, len(data))
         hexs = data.hex()
-        print('  devmem load -e 0x%x   <%d hex chars in %d-char chunks>  ^X^Q' % (a, len(hexs), CHUNK_HEX))
         if not self.execute:
             return
         ser = self.sh.ser
