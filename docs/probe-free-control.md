@@ -13,7 +13,7 @@ Tools: `tools/usb/` (see the end). Nothing destructive was run.
 | 3 | **Live NAND / FTL / storage introspection** (`flash page read`, `ftl read_sector/get_meta/get_page`, `storage state`) | High: audio pages without BLE | None (reads) | Exposed: `pendant.py nand-page / ftl-sector / storage` |
 | 4 | **BLE command surface** (≈34 protobuf commands, incl. Start/StopRecording, DownloadFlashPages, SetDebugFeatures) | High: day-to-day local use | Low (avoid 7, 10, 25, 27) | Working in limitful client (docs/ble-protocol.md) |
 | 5 | **RAM data pokes** (`devmem <ram> 32 <v>`: runtime flags such as the audio-encryption gate, getopt state) | Medium | Low: RAM only, gone on reboot; wrong address = crash → reboot | *Doc-only* (§2c) |
-| 6 | **RAM code harness** (payload in free SRAM, MPU opened, VTOR repointed, IRQ pended) | **Very high: arbitrary app-core code, tethered** | Medium: non-persistent, a mistake = fault → reboot. Brick only if payload touches NVMC | *Doc-only* (§4); feasibility checked from live registers |
+| 6 | **RAM code harness** (payload in free SRAM, MPU opened, VTOR repointed, IRQ pended) | **Very high: arbitrary app-core code, tethered** | Medium: non-persistent, a mistake = fault → reboot. Brick only if payload touches NVMC | **Feasible: YES** (§4: SPU RAM EXECUTE set + unlocked; only the MPU XN bit blocks it, clearable with one shell write). Not executed yet. |
 | 7 | **Own net-core firmware via USB serial recovery** (`image 3` → PCD, hash-only B0N) | High: own radio/BLE controller code | **High without a probe**: in-place write, no fallback, PCD fail-latch; we cannot dump the stock net core first | *Doc-only* (§3) |
 | 8 | Vendor-signed app up/downgrade via serial recovery | Low-medium | Low-medium (in-place, recoverable over USB) | Known (firmware-re.md §6) |
 | — | Own **app** or own **bootloader** | Highest | — | **Impossible without a probe**: loader verifies vendor P-256 key every boot; loader flash is SPU-locked (§2b) |
@@ -49,7 +49,7 @@ Fields from `config list` on our unit, with current values. Semantics come from 
 Other reversible knobs: `dev set_bt_name`, `imu enable/disable`, `battery force temp <C>|clear`, `kernel log-level <module> <0-4>`, `date set`, `button push short|double-short` (simulates the button = recording toggle), `shell echo/colors on|off`.
 
 ### 1a. Persistence and round-trip
-@@ROUNDTRIP@@
+*Pending:* the `led_brightness` 78 → 60 → 78 round-trip and the persistence-across-reboot check run after the flash dump finishes (`tools/usb/probe_platform.py`). Until then, treat `config set` as persistent (it is backed by Zephyr settings).
 
 ### 1b. Wi-Fi
 The firmware has the whole Wi-Fi upload plumbing (fields above, BLE cmds 4/19/20/22/23, sync_mode 3), and PCB photos of another unit show an nRF7002 companion. On **our** unit `device list` shows **no Wi-Fi device** (no nrf7002/QSPI node), and the boot log's `wifi:0` is only the init return code. So Wi-Fi is dormant here, and audio leaves only over BLE (or USB, via the reads below). Keep `server_name`/`ingest_token` empty.
@@ -77,7 +77,9 @@ The firmware has the whole Wi-Fi upload plumbing (fields above, BLE cmds 4/19/20
 `devmem <addr> <8|16|32> <value>` is a raw store from the secure, privileged shell thread:
 - **SRAM:** works, non-persistent. Wrong address = corruption → fault → watchdog/fatal reboot.
 - **Peripherals / SCB / NVIC / MPU / VTOR:** works (privileged secure). This is what makes §4 possible.
-- **Internal flash:** only via NVMC (`0x50039504` CONFIG=1 WEN, then word stores, poll READY `0x50039400`). SPU FLASHREGION permissions decide what's possible: @@SPU@@
+- **Internal flash:** only via NVMC (`0x50039504` CONFIG=1 WEN, then word stores, poll READY `0x50039400`). SPU FLASHREGION permissions decide what's possible: measured on our unit (raw: `dumps/unit-state/spu-mpu-probe-2026-12-17.txt`):
+  - FLASHREGION[0..4] (`0x00000–0x13FFF`, MCUboot) = `0x115`: READ|EXECUTE|SECURE|**LOCK**, **no WRITE**. The loader is write-protected until reset and can't be unlocked from the app.
+  - FLASHREGION[5..63] (`0x14000–0xFFFFF`, app slot + settings) = `0x17`: READ|WRITE|EXECUTE|SECURE, **unlocked**. So the **app slot is NVMC-writable from the shell**. That doesn't get us our own app: MCUboot re-verifies the vendor signature every boot, so a modified app won't boot (recoverable only by uploading a vendor image via serial recovery). Treat it as a foot-gun, not a feature. NVMC CONFIG is currently `0` (read-only mode).
 - **UICR:** NVMC-writable in principle. **Never**: a wrong APPROTECT write can lock debug for good.
 - Our bootloader (`0x0–0x14000`) is **byte-identical to the retail 1.0.1-era loader** `bd35f61d…` (axAilotl `nrf5340-appcore-boot-0x0-0x14000.bin`, 0 differing bytes), with the **production key** `95126e31…` (SPKI at `0x1125F`). So every loader address in axAilotl's NET-CORE-UPDATE.md applies to our unit exactly.
 
@@ -117,7 +119,27 @@ The app's mcumgr SMP service (`8d53dc1d-…`, BLE) can also stage images. App im
 Goal: run our own Thumb code on the app core, from SRAM, without writing flash. Undo = reboot.
 
 ### Live facts that decide feasibility (read over devmem)
-@@HARNESS@@
+**Answer: YES. Our own code can run from SRAM on this unit.** All hardware preconditions hold, and the one software gate is clearable from the shell. (Not executed: probe-free safety rule. Raw register dump: `dumps/unit-state/spu-mpu-probe-2026-12-17.txt`.)
+
+| check | register | value | meaning |
+|---|---|---|---|
+| Core | CPUID `0xE000ED00` | `0x410FD214` | Cortex-M33 r0p4 |
+| Security state | SAU_CTRL `0xE000EDD0` | `0` | SAU off; the whole app runs **secure** (no TF-M), and so does the shell thread |
+| SPU RAM, 0x20000000–0x20001FFF | RAMREGION[0] `0x50003700` | `0x104` | READ + **LOCK**, non-secure, no write/exec. The PCD block, locked by MCUboot. Don't use. |
+| **SPU RAM, 0x20002000–0x2007FFFF** | RAMREGION[1..63] `0x50003704–0x500037FC` | `0x17` | **EXECUTE + WRITE + READ + SECURE, unlocked**. The SPU already permits executing from all of it, and it could be changed from the shell anyway (LOCK=0). |
+| MPU present/on | MPU_TYPE `0xE000ED90` / MPU_CTRL `0xE000ED94` | `0x800` / `0x5` | 8 regions; ENABLE=1, **PRIVDEFENA=1** (privileged code falls back to the default map outside defined regions) |
+| MPU SRAM region | RNR=1: RBAR `0xE000ED9C` / RLAR `0xE000EDA0` | `0x20002001` / `0x2006FFE3` | region 1 = `0x20002000–0x2006FFFF`, AP=RW-priv, **XN=1** (Zephyr marks SRAM execute-never), AttrIdx 1, enabled |
+| MPU regions 2, 3 | aliases `0xE000EDAC–B8` | `0` | unused: no dynamic stack-guard regions, so Zephyr isn't rewriting the MPU on context switches |
+| VTOR | `0xE000ED08` | `0x00014200` | app vector table in flash; writable (privileged secure) |
+| Faults | SHCSR `0xE000ED24` | `0x70000` | MemManage/BusFault/UsageFault handlers enabled, so a bad jump faults → Zephyr fatal → reboot (safe undo) |
+| NVMC | CONFIG `0x50039504` | `0` | read-only mode. The harness must never set it. |
+
+So the only thing between us and RAM execution is the **MPU XN bit on region 1**. Three ways past it, all from the shell and all undone by a reboot:
+1. **Clear XN on region 1:** RNR is already 1, so a single write `devmem 0xE000ED9C 32 0x20002000` (same base, XN=0) makes `0x20002000–0x2006FFFF` executable. Nothing reprograms it at runtime (regions 2–3 are empty, so there's no dynamic MPU).
+2. **Use the window above region 1:** `0x20070000–0x2007FFFF` isn't in region 1. With PRIVDEFENA, privileged code may execute there under the default map, if regions 0/4–7 don't cover it (unverified: checking needs an RNR write). That's NCS's default IPC shared-memory area with the net core, so only its unused tail is a candidate.
+3. Disable the MPU outright (`MPU_CTRL=0`). That's the bluntest option, and Zephyr never re-enables it.
+
+**Go/no-go:** GO on hardware and permissions. Payload space: pick a hole in `0x20036000–0x2006FFFF` (initial MSP `0x200359E0` marks the end of the interrupt stack; confirm the hole is quiet by sampling it, since heap and audio buffers may live above). Before a first run, do one dry step: write a 2-word `bx lr` stub, flip XN, hijack an unused IRQ, pend it, and confirm the shell still answers. Worst case is a fault-reboot, with no flash touched.
 
 ### Method
 1. **Pick a hole.** Choose a 4–8 KiB SRAM span the image doesn't use (§ live facts). Avoid `0x20000000` (PCD block), the IPC shared memory (NCS default `0x20070000–0x2007FFFF`), and anything below the end of the stacks/heap.
@@ -133,7 +155,7 @@ What it buys: anything the app core can do (direct PDM/I²S mic capture, our own
 ---
 
 ## 5. Backup produced (`dumps/flash/`, gitignored)
-@@DUMP@@
+*In progress (resumable):* FICR and UICR are done, and the app region was at 144/256 chunks when this was written. On completion, `dumps/flash/manifest.json` and `SHA256SUMS` hold per-image sha256 plus the magic check (`0x96F3B83D` at `0x14000`, already confirmed live). Resume at any time with `.venv/bin/python tools/usb/dump_flash.py`; completed 4 KiB chunks are skipped.
 
 ---
 
