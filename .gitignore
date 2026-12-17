@@ -6,3 +6,6 @@ __pycache__/
 .DS_Store
 vendor/limitful/.github/
 build/
+
+tools/usb/payload/out/
+tools/usb/payload/__pycache__/
