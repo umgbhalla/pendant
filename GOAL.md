@@ -19,11 +19,13 @@ Win state, in order:
    PDM microphone capture, live Opus 1.6.1 fixed-point encoding, durable
    OPNDOP1 segment framing/storage, RFC 9180 HPKE sealing of stored segments,
    live local protobuf-framed streaming over USB, stored-page
-   FlashPage/StorageBufferMsg protobuf sync over USB, AND nRF7002 scan-only
-   Wi-Fi driver + RPU firmware patch + live `wlanscan` are done and
-   hardware-verified; NEXT: nRF7002 system/STA + WPA association/local transport
-   and BLE GATT transport (needs net-core BLE controller + host stack RAM/flash
-   budget).
+   FlashPage/StorageBufferMsg protobuf sync over USB, AND nRF7002 full
+   system/STA driver + WPA2 supplicant + internal-flash 96 KiB RPU firmware
+   partition are implemented; the system-mode RPU patch upload/CRC/persistence,
+   live system-mode `wlanscan`, `wlanstatus`, and `wlansta`/`wlanudp` command
+   wiring are hardware-verified. NEXT: real WPA association + DHCP + local UDP
+   transport (needs local AP SSID/passphrase/hotspot) and BLE GATT transport
+   (needs net-core BLE controller + host stack RAM/flash budget).
 
 The software-only pre-lock bridge was **zcbor recursion → idle exception-frame
 hijack → SRAM shellcode → NVMC loader rewrite**, proven in Renode/Unicorn and then
@@ -306,12 +308,12 @@ executed on the device over serial recovery. See
 
 - **Loader:** our 53,672 B custom MCUboot at `0x0–0x13FFF` (sha256
   `fee2b4dc…d010`, our fresh local EC-P256 key). Stock loader replaced on-device.
-- **App:** our 447,419 B signed app at `0x14000` (sha256
-  `325a7466…a798b`), USB CDC shell, VID:PID `2FE3:0111`,
+- **App:** our 683,791 B signed app at `0x14000` (sha256
+  `235ae5ed…2343`; raw 683,640 B sha256 `0c8a38ed…e48e`), USB CDC shell, VID:PID `2FE3:0111`,
   product `Pendant Own App`, manufacturer `Pendant Local`. On
   `/dev/cu.usbmodem1101` (serial `CEEC651DF709FDA6`), boot banner
   `PENDANT_OWN_APP boot: usb_enable=0`, `uart:~$` shell answers (`help`:
-  date/device/devmem/kernel/shell/recovery/netstatus/netupdate/micaudio/micaudio_opus/micsegment/micstream/micsync/wlanscan/...).
+  date/device/devmem/kernel/shell/recovery/netstatus/netupdate/micaudio/micaudio_opus/micsegment/micstream/micsync/wlanscan/wlansta/wlanstatus/wlanudp/wlanpatch/...).
   Shell `recovery` command enters our loader recovery `2FE3:0110`
   (`docs/evidence/device-recovery-trigger-2026-12-18.md`); app startup reserves
   SRAM `0x20000000..0x20001FFF` for PCD, configures SPU EXTDOMAIN Secure / PCD
@@ -327,8 +329,10 @@ executed on the device over serial recovery. See
   (`docs/evidence/device-audio-opus-2026-12-18.md`). `micsegment [ms] | list |
   read <seq> [dump]` builds OPNDOP1 v1 segments (80-byte header + 60-byte packet
   records + lookahead flush packet) and stores them durably in the app-only
-  internal-flash `pendant_storage` partition `0x90000..0xFFFFF` (56 × 8 KiB slots,
-  CRC-protected commit header + readback verification); `seq=1` (828 B) and
+  internal-flash `pendant_storage` partition — originally `0x90000..0xFFFFF`
+  (56 × 8 KiB slots), now relocated to `0xC4000..0xE8000` (18 × 8 KiB slots)
+  for the system/STA app+patch layout (CRC-protected commit header + readback
+  verification); `seq=1` (828 B) and
   `seq=2` (6,948 B) survived `kernel reboot`, host libopus decoded the stored
   segment to exactly 3,200 trimmed samples with matching CRC
   (`docs/evidence/device-audio-segment-store-2026-12-18.md`). `micsegment seal
@@ -357,14 +361,31 @@ executed on the device over serial recovery. See
   registers match nRF7002 defaults, `powered_off=1`
   (`docs/evidence/device-wifi-nrf7002-probe-2026-12-18.md`). Scan-only
   `nrf_wifi` driver + `scan_only/nrf70.bin` RPU patch + `wlan0` offloaded
-  interface are now enabled via `SB_CONFIG_WIFI_NRF70=y` /
-  `SB_CONFIG_WIFI_NRF70_SCAN_ONLY=y` and minimal networking config; `wlanscan`
-  returned 10-15 real 2.4/5 GHz BSSes per run with `scan_status=0 scan_done=1
-  rc=0` (`docs/evidence/device-wifi-nrf7002-scan-2026-12-18.md`). Footprint:
-  flash 447,268/507,738 B (88.09%), RAM 426,108/450,560 B (94.57%) after
-  sharing segment scratch/single sync envelope buffer (recovered 16,320 B RAM
-  from 98.20%); +75,820 B flash / +42,496 B RAM vs no-Wi-Fi app. Full
-  system/STA + WPA association/local transport remains next.
+  interface were previously verified via `wlanscan` returning 10-15 real
+  2.4/5 GHz BSSes per run (`docs/evidence/device-wifi-nrf7002-scan-2026-12-18.md`).
+  Now upgraded to **full system/STA mode**: `SB_CONFIG_WIFI_NRF70_SYSTEM_MODE=y`
+  + `SB_CONFIG_WIFI_PATCHES_EXT_FLASH_STORE=y`, WPA2-Personal supplicant
+  (hostap/PSA, WPA3/legacy-crypto/debug stripped), native IPv4/UDP/DHCP/sockets,
+  and `nrf70_fw_ext` reading the 87,522 B system-mode `default/nrf70.bin` patch
+  from a dedicated 96 KiB internal-flash partition `0xE8000..0x100000` in 4 KiB
+  chunks (local NCS `Kconfig.mcuboot` fix keeps `MCUBOOT_MODE_SINGLE_APP` with
+  updateable images=1; loader unchanged `fee2b4dc…d010`). App-only layout:
+  app slot `0x14000..0xC4000` (0xB0000), audio storage `0xC4000..0xE8000`
+  (0x24000, 18 slots), patch `0xE8000..0x100000` (0x18000). Host
+  `upload_wlan_patch.py` wrote the vendor patch over USB shell (`wlanpatch`)
+  with on-device CRC32 `0x18a75d64`, header `sig=0xdead1eaf images=4 len=87470
+  version=0x01020e09`, persisted across `kernel reboot cold`. After reboot the
+  system-mode driver loaded the patch and `wlanscan` returned 12 real BSSes with
+  `scan_status=0 scan_done=1 wait_rc=0 rc=0`; `wlanstatus` returned
+  `probe_rc=0 state=0`; `micsegment 300` stored seq1 at `0xC4000` and `micsync 1`
+  returned `pages=1 packets=16 errors=0 rc=0`
+  (`docs/evidence/device-wifi-nrf7002-sta-2026-12-18.md`). Footprint: flash
+  683,640/720,730 B (94.85%, 37,090 B free), RAM 444,940/450,560 B (98.75%,
+  5,620 B free); signed app 683,791 B, CRC32 `0xda090003`. Implemented new
+  commands: `wlanpatch info|erase|write|crc`, `wlansta <ssid> [psk]`,
+  `wlanstatus`, `wlanudp <ip> <port> <payload>`. **Blocked:** real WPA2
+  association/DHCP/UDP transport needs a local test AP SSID/passphrase or
+  hotspot from the owner; BLE GATT transport remains next after that.
 - **Net core:** our own 20,844 B net-core Zephyr app at `0x01008800` plus own-key
   validation block = 21,020 B (`build/custom-net/signed_by_b0_net.bin`), flashed
   via stock B0N PCD from app shell `netupdate` (`pcd DONE`, 21,020 B staged);
