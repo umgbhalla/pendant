@@ -1,0 +1,353 @@
+:name: pendant-prelock-harness
+:description: Offline nRF5340 pre-lock diagnostic: load the private stock dump
+:description: at 0x0, model nRF5340 NVMC (logging, ready-forcing, non-
+:description: destructive), install a full-loader-range flash write watchpoint,
+:description: bounded-step the stock loader, direct-call stock fprotect_area
+:description: (aligned + misaligned) with a logging SPU_S model, direct-call
+:description: flash_area_open(0..16)/align/size/sector, then prove synthetic
+:description: write logging.
+#
+# Run from the repository root:
+#   sim/renode --disable-xwt -P -1 sim/pendant-prelock-harness.resc
+#
+# Optional bounded-step override (default 30000):
+#   PRELOCK_STEPS=1000 sim/renode --disable-xwt -P -1 sim/pendant-prelock-harness.resc
+#
+# LOCAL/OFFLINE ONLY. No device access, no real flash writes, no root/refs
+# mutation. FICR/UICR are loaded from our unit's gitignored dumps so the stock
+# SystemInit TRIMCNF loop applies trim values to peripheral addresses instead
+# of writing 32 zero words to flash address 0.
+
+$stock?=@dumps/flash/app_00000000-00100000.bin
+$ficr?=@dumps/flash/ficr_00ff0000-00ff1000.bin
+$uicr?=@dumps/flash/uicr_00ff8000-00ff9000.bin
+
+using sysbus
+mach create "pendant-prelock"
+machine LoadPlatformDescription @sim/nrf5340_prelock_harness.repl
+logLevel 3 sysbus
+
+sysbus LoadBinary $stock 0x0
+sysbus LoadBinary $ficr 0x00FF0000
+sysbus LoadBinary $uicr 0x00FF8000
+# Mirror our unit's UICR APPROTECT/SECUREAPPROTECT = 0x50FA50FA (same as dump).
+sysbus WriteDoubleWord 0x00FF8000 0x50FA50FA
+sysbus WriteDoubleWord 0x00FF801C 0x50FA50FA
+
+# ---- Define helpers + install loader-range write watchpoint BEFORE execution.
+python """
+from Antmicro.Renode.Logging.Profiling import MemoryOperation
+cpu = monitor.Machine['sysbus.cpu']
+bus = monitor.Machine.SystemBus
+_WRITE_OPS = (MemoryOperation.MemoryWrite, MemoryOperation.MemoryIOWrite)
+_MODES = {0: 'READONLY(Ren)', 1: 'WRITE(Wen)', 2: 'ERASE(Een)', 4: 'PARTIAL_ERASE(PEen)'}
+PRELOCK = {'writes': 0, 'first': None, 'events': [], 'nvmc_wen': 0, 'spu_writes': []}
+PRELOCK_SENT = {'hit': False, 'r0': None, 'sp': None, 'lr': None, 'pc': None}
+SENTINEL = 0x2007FF00
+
+def plog(msg):
+    cpu.WarningLog('PRELOCK ' + str(msg))
+
+def _prelock_flash_write(pc, op, vaddr, paddr, width, value):
+    # Write watchpoint covering the entire loader flash range [0x0, 0x13FFF].
+    # Uses CPU SetHookAtMemoryAccess because sysbus.AddWatchpointHook is exact-
+    # address only (covering 20,480 aligned words would require 20,480 hooks
+    # whose registration is superlinear, ~1 minute in Renode 1.17.1).
+    is_write = (op == _WRITE_OPS[0] or op == _WRITE_OPS[1])
+    if not is_write:
+        return
+    # Track NVMC CONFIG.WEN so flash stores are labelled correctly. On nRF5340 a
+    # page erase is a CPU store of 0xFFFFFFFF to the target flash address while
+    # CONFIG.WEN = 2 (Een), not a separate ERASEPAGE register write.
+    if int(paddr) == 0x50039504:
+        PRELOCK['nvmc_wen'] = int(value) & 0x7
+        return
+    if 0x50003000 <= int(paddr) < 0x50003C00:
+        PRELOCK['spu_writes'].append((int(pc), int(paddr), int(width), int(value)))
+        return
+    if paddr < 0x14000:
+        n = PRELOCK['writes'] + 1
+        PRELOCK['writes'] = n
+        pcv = int(pc)
+        pav = int(paddr)
+        wv = int(width)
+        vv = int(value)
+        mode = PRELOCK['nvmc_wen']
+        tag = ' nvmc_wen=' + str(mode) + '(' + _MODES.get(mode, 'UNKNOWN') + ')'
+        if (vv & 0xFFFFFFFF) == 0xFFFFFFFF:
+            tag = tag + ' erase_value_store=true'
+        if n == 1:
+            PRELOCK['first'] = (pcv, pav, wv, vv, mode)
+            cpu.WarningLog('PRELOCK-FLASH-FIRST-WRITE pc=' + hex(pcv) + ' address=' + hex(pav) + ' width=' + str(wv) + ' value=' + hex(vv) + tag)
+        if n <= 16:
+            PRELOCK['events'].append((pcv, pav, wv, vv, mode))
+            if n > 1:
+                cpu.WarningLog('PRELOCK-FLASH-WRITE pc=' + hex(pcv) + ' address=' + hex(pav) + ' width=' + str(wv) + ' value=' + hex(vv) + tag)
+
+def _sentinel_hook(c, _):
+    PRELOCK_SENT['hit'] = True
+    PRELOCK_SENT['r0'] = c.GetRegister(0).RawValue
+    PRELOCK_SENT['sp'] = c.GetRegister(13).RawValue
+    PRELOCK_SENT['lr'] = c.GetRegister(14).RawValue
+    PRELOCK_SENT['pc'] = str(c.PC)
+
+def run_to_sentinel(max_steps=2000):
+    PRELOCK_SENT['hit'] = False
+    PRELOCK_SENT['r0'] = None
+    PRELOCK_SENT['sp'] = None
+    PRELOCK_SENT['lr'] = None
+    PRELOCK_SENT['pc'] = None
+    n = 0
+    while n < max_steps and not PRELOCK_SENT['hit']:
+        cpu.Step(1)
+        n += 1
+    return n
+
+def stock_call(fn, args, max_steps=2000):
+    PRELOCK_SENT['hit'] = False
+    PRELOCK_SENT['r0'] = None
+    PRELOCK_SENT['sp'] = None
+    PRELOCK_SENT['lr'] = None
+    PRELOCK_SENT['pc'] = None
+    for i in range(len(args)):
+        cpu.SetRegisterUlong(i, int(args[i]))
+    cpu.SetRegisterUlong(13, 0x2004F860)
+    cpu.SetRegisterUlong(14, 0x2007FF01)
+    monitor.Parse('cpu PC 0x%x' % (int(fn) | 1))
+    n = 0
+    while n < max_steps and not PRELOCK_SENT['hit']:
+        cpu.Step(1)
+        n += 1
+    return n, PRELOCK_SENT['r0']
+
+plog('watchpoint-armed mode=CPU.SetHookAtMemoryAccess range=0x0000-0x13FFF access=WRITE')
+plog('vector-sp=' + hex(int(bus.ReadDoubleWord(0x0))) + ' vector-reset-pc=' + hex(int(bus.ReadDoubleWord(0x4))))
+plog('app-magic=' + hex(int(bus.ReadDoubleWord(0x14000))) + ' app-hdr-size=' + hex(int(bus.ReadDoubleWord(0x14008))))
+plog('ficr-codepagesize=' + hex(int(bus.ReadDoubleWord(0x00FF0220))) + ' ficr-codesize=' + hex(int(bus.ReadDoubleWord(0x00FF0224))) + ' ficr-trim0-addr=' + hex(int(bus.ReadDoubleWord(0x00FF0300))) + ' ficr-trim0-data=' + hex(int(bus.ReadDoubleWord(0x00FF0304))))
+plog('nvmc-ready=' + str(int(bus.ReadDoubleWord(0x50039400))) + ' nvmc-readynext=' + str(int(bus.ReadDoubleWord(0x50039408))) + ' nvmc-config=' + hex(int(bus.ReadDoubleWord(0x50039504))))
+"""
+
+cpu VectorTableOffset 0x0
+
+# Bounded step with the range watchpoint active. cpu.Step is invoked from the
+# monitor Python engine (same engine as the hook callback); calling the monitor
+# command 'cpu Step' while a Python SetHookAtMemoryAccess callback is active can
+# stall in Renode 1.17.1. This is still a bounded, non-run CPU Step.
+python """
+import time
+import os
+steps = 30000
+try:
+    _v = os.getenv('PRELOCK_STEPS')
+    if _v:
+        steps = int(_v)
+except Exception:
+    steps = 30000
+cpu.SetHookAtMemoryAccess(_prelock_flash_write)
+plog('watchpoint-active mode=CPU.SetHookAtMemoryAccess range=0x0000-0x13FFF access=WRITE')
+plog('bounded-step-start instructions=' + str(steps))
+t0 = time.time()
+cpu.Step(steps)
+dt = time.time() - t0
+try:
+    ei = int(cpu.ExecutedInstructions)
+except Exception:
+    ei = -1
+plog('bounded-step-done executed=' + str(ei) + ' dt=' + str(dt) + ' pc=' + str(cpu.PC) + ' sp=' + str(cpu.SP))
+plog('post-step loader-writes=' + str(PRELOCK['writes']) + ' first=' + str(PRELOCK['first']))
+plog('post-step nvmc-ready=' + str(int(bus.ReadDoubleWord(0x50039400))) + ' nvmc-readynext=' + str(int(bus.ReadDoubleWord(0x50039408))) + ' nvmc-config=' + hex(int(bus.ReadDoubleWord(0x50039504))))
+"""
+
+# ---- Direct-call stock fprotect_area(0, 0x14000) at 0x7864 in isolation.
+# Sentinel return at RAM 0x2007FF00 (two Thumb NOPs, hook intercepts), CPU hook captures R0/SP/LR/PC.
+# Success path expects R0=0 and five SPU FLASHREGION[0..4].PERM writes of 0x115
+# at 0x50003600/604/608/60C/610; misaligned args expect -EINVAL (-22 /
+# 0xffffffea) and zero SPU writes. Keep loader watchpoint + NVMC log active.
+sysbus WriteDoubleWord 0x2007FF00 0xBF00BF00
+python """
+cpu.AddHook(0x2007FF00, _sentinel_hook)
+plog('fprotect-setup sentinel=0x2007FF00 sentinel-code=0xBF00BF00 ret-hook=installed')
+plog('fprotect-pre spu-perm0=' + hex(int(bus.ReadDoubleWord(0x50003600))) + ' spu-writes=' + str(len(PRELOCK['spu_writes'])) + ' loader-writes=' + str(PRELOCK['writes']) + ' nvmc-config=' + hex(int(bus.ReadDoubleWord(0x50039504))))
+"""
+
+# Aligned fprotect_area(0, 0x14000)
+cpu SetRegister 13 0x2004F860
+cpu SetRegister 14 0x2007FF01
+cpu SetRegister 0 0x0
+cpu SetRegister 1 0x14000
+cpu PC 0x7865
+python """
+spu_before = len(PRELOCK['spu_writes'])
+flash_before = PRELOCK['writes']
+steps = run_to_sentinel(2000)
+r0s = 'None' if PRELOCK_SENT['r0'] is None else hex(PRELOCK_SENT['r0'])
+plog('fprotect-success steps=' + str(steps) + ' sentinel-hit=' + str(PRELOCK_SENT['hit']) + ' r0=' + r0s + ' pc=' + str(PRELOCK_SENT['pc']) + ' sp=' + ('None' if PRELOCK_SENT['sp'] is None else hex(PRELOCK_SENT['sp'])) + ' lr=' + ('None' if PRELOCK_SENT['lr'] is None else hex(PRELOCK_SENT['lr'])))
+plog('fprotect-success spu-write-delta=' + str(len(PRELOCK['spu_writes']) - spu_before) + ' spu-writes=' + str(PRELOCK['spu_writes'][spu_before:]))
+plog('fprotect-success loader-write-delta=' + str(PRELOCK['writes'] - flash_before) + ' nvmc-config=' + hex(int(bus.ReadDoubleWord(0x50039504))))
+plog('fprotect-success spu-perm-readback=' + ' '.join([hex(int(bus.ReadDoubleWord(0x50003600 + 4 * i))) for i in range(6)]))
+"""
+
+# Misaligned R0=1: expect -EINVAL, zero SPU writes
+cpu SetRegister 13 0x2004F860
+cpu SetRegister 14 0x2007FF01
+cpu SetRegister 0 0x1
+cpu SetRegister 1 0x14000
+cpu PC 0x7865
+python """
+spu_before = len(PRELOCK['spu_writes'])
+flash_before = PRELOCK['writes']
+steps = run_to_sentinel(2000)
+r0s = 'None' if PRELOCK_SENT['r0'] is None else hex(PRELOCK_SENT['r0'])
+plog('fprotect-misaligned-r0 steps=' + str(steps) + ' sentinel-hit=' + str(PRELOCK_SENT['hit']) + ' r0=' + r0s + ' spu-write-delta=' + str(len(PRELOCK['spu_writes']) - spu_before) + ' loader-write-delta=' + str(PRELOCK['writes'] - flash_before) + ' nvmc-config=' + hex(int(bus.ReadDoubleWord(0x50039504))))
+plog('fprotect-misaligned-r0 spu-perm-readback=' + ' '.join([hex(int(bus.ReadDoubleWord(0x50003600 + 4 * i))) for i in range(6)]))
+"""
+
+# Misaligned R1=1: expect -EINVAL, zero SPU writes
+cpu SetRegister 13 0x2004F860
+cpu SetRegister 14 0x2007FF01
+cpu SetRegister 0 0x0
+cpu SetRegister 1 0x1
+cpu PC 0x7865
+python """
+spu_before = len(PRELOCK['spu_writes'])
+flash_before = PRELOCK['writes']
+steps = run_to_sentinel(2000)
+r0s = 'None' if PRELOCK_SENT['r0'] is None else hex(PRELOCK_SENT['r0'])
+plog('fprotect-misaligned-r1 steps=' + str(steps) + ' sentinel-hit=' + str(PRELOCK_SENT['hit']) + ' r0=' + r0s + ' spu-write-delta=' + str(len(PRELOCK['spu_writes']) - spu_before) + ' loader-write-delta=' + str(PRELOCK['writes'] - flash_before) + ' nvmc-config=' + hex(int(bus.ReadDoubleWord(0x50039504))))
+plog('fprotect-misaligned-r1 spu-perm-readback=' + ' '.join([hex(int(bus.ReadDoubleWord(0x50003600 + 4 * i))) for i in range(6)]))
+"""
+
+# ---- Direct-call stock flash_area_open(0..15) / flash_area_align tests.
+# Startup/init state needed by flash_area_open (device_is_ready) and sector path:
+#  - flash_map global at RAM 0x2000211C is zero until startup copies .data:
+#    startup 0xaba0 memcpy(0x20002000, flash 0x11984, 0x4cc); we perform that
+#    exact 0x4cc copy (flash word at 0x11AA0=0x109A8 lands at 0x2000211C).
+#  - Zephyr device init loop 0x9c54..0x9c96 sets state[0]=init_res=0 and
+#    state[1]|=1 (initialized) after each successful driver init.  We emulate
+#    successful init for ram/internal/spi/nand device states (0x200022d4/6/c/e).
+#  - nrf_flash_init 0x68e8 fills dev_layout at 0x2000638c with pages_count=0x100
+#    (0xdf5c) and pages_size=0x1000 (0xdf56).
+#  - spi_nand_init 0x96fc writes pages_size=0x1000 at dev->data=0x200064a8 and
+#    pages_count from 0x9a50 (ONFI/probe-dependent).  SPI NAND is unmodelled, so
+#    for the sector-path test we emulate the post-init layout with pages_size=
+#    0x1000 and pages_count=0x17700 (covers flash_map max extent 0x17700000);
+#    alignment does not depend on this RAM layout (static config at 0x10c80=1).
+python """
+FLASHMAP_BEFORE = PRELOCK['writes']
+def fa_read_state():
+    return ' '.join([str(int(bus.ReadByte(0x200022d4 + i))) for i in range(12)])
+FA_OUT = 0x2007FF20
+FS_OUT = 0x2007FF30
+plog('flashmap-preinit flash_map=' + hex(int(bus.ReadDoubleWord(0x2000211C))) + ' device_state_bytes=' + fa_read_state())
+bus.WriteDoubleWord(FA_OUT, 0)
+steps, rc = stock_call(0x2310, (5, FA_OUT))
+plog('flashmap-preinit-open5 steps=' + str(steps) + ' rc=' + hex(rc) + ' ptr=' + hex(int(bus.ReadDoubleWord(FA_OUT))) + ' expect=-13(EACCES)')
+for i in range(0x4cc):
+    bus.WriteByte(0x20002000 + i, bus.ReadByte(0x11984 + i))
+plog('flashmap-data-copy src=0x11984 dst=0x20002000 len=0x4cc flash_map=' + hex(int(bus.ReadDoubleWord(0x2000211C))) + ' startup_memcpy=0xaba0')
+bus.WriteDoubleWord(FA_OUT, 0)
+steps, rc = stock_call(0x2310, (5, FA_OUT))
+plog('flashmap-map-only-open5 steps=' + str(steps) + ' rc=' + hex(rc) + ' ptr=' + hex(int(bus.ReadDoubleWord(FA_OUT))) + ' expect=-19(ENODEV) device_state_bytes=' + fa_read_state())
+for (name, dev, st) in [('ram', 0x10498, 0x200022d4), ('internal', 0x104AC, 0x200022d6), ('spi', 0x104C0, 0x200022DC), ('nand', 0x104D4, 0x200022DE)]:
+    bus.WriteByte(st, 0)
+    b1 = int(bus.ReadByte(st + 1))
+    bus.WriteByte(st + 1, b1 | 1)
+plog('flashmap-device-states initialized=ram,internal,spi,nand bytes=' + fa_read_state() + ' (emu of 0x9c54..0x9c96 post-success state[0]=0,state[1]|=1)')
+bus.WriteDoubleWord(0x2000638C, 0x100)
+bus.WriteDoubleWord(0x20006390, 0x1000)
+plog('flashmap-internal-layout addr=0x2000638C pages_count=0x100 pages_size=0x1000 from nrf_flash_init 0x68e8 (0xdf5c/0xdf56)')
+bus.WriteDoubleWord(0x200064A8, 0x17700)
+bus.WriteDoubleWord(0x200064AC, 0x1000)
+plog('flashmap-nand-layout addr=0x200064A8 pages_count=0x17700(emulated map extent) pages_size=0x1000 (spi_nand_init 0x972e store; ONFI probe unmodelled)')
+fa_opened = 0
+fa_aligns = {}
+for fid in range(0, 17):
+    bus.WriteDoubleWord(FA_OUT, 0)
+    steps, rc = stock_call(0x2310, (fid, FA_OUT))
+    ptr = int(bus.ReadDoubleWord(FA_OUT))
+    if rc == 0 and ptr != 0:
+        fa_opened += 1
+        fa_id = int(bus.ReadByte(ptr))
+        fa_off = int(bus.ReadDoubleWord(ptr + 4))
+        fa_size = int(bus.ReadDoubleWord(ptr + 8))
+        fa_dev = int(bus.ReadDoubleWord(ptr + 12))
+        steps_a, align = stock_call(0xCF44, (ptr,))
+        steps_b, bso = stock_call(0xB5BA, (ptr,))
+        bus.WriteDoubleWord(FS_OUT, 0xDEAD)
+        bus.WriteDoubleWord(FS_OUT + 4, 0xDEAD)
+        steps_s, src = stock_call(0xB3EC, (ptr, 0, FS_OUT))
+        fs_off = int(bus.ReadDoubleWord(FS_OUT))
+        fs_size = int(bus.ReadDoubleWord(FS_OUT + 4))
+        fa_aligns[fa_id] = align
+        plog('flashmap-open id=' + str(fid) + ' steps=' + str(steps) + ' rc=0 ptr=' + hex(ptr) + ' fa_id=' + str(fa_id) + ' fa_off=' + hex(fa_off) + ' fa_size=' + hex(fa_size) + ' fa_dev=' + hex(fa_dev) + ' align=' + str(align) + ' align_steps=' + str(steps_a) + ' boot_status_off=' + hex(bso) + ' sector_rc=' + str(src) + ' sector_off=' + hex(fs_off) + ' sector_size=' + hex(fs_size) + ' sector_steps=' + str(steps_s))
+    else:
+        plog('flashmap-open id=' + str(fid) + ' steps=' + str(steps) + ' rc=' + hex(rc) + ' ptr=' + hex(ptr))
+plog('flashmap-summary opened=' + str(fa_opened) + ' align_by_id=' + str(fa_aligns) + ' align_gt8_count=' + str(len([a for a in list(fa_aligns.values()) if a > 8])) + ' max_align=' + str(max(list(fa_aligns.values())) if fa_aligns else -1))
+plog('flashmap-key aligns: nand3=' + str(fa_aligns.get(3)) + ' nand9=' + str(fa_aligns.get(9)) + ' app_primary5=' + str(fa_aligns.get(5)) + ' ram2=' + str(fa_aligns.get(2)) + ' ram8=' + str(fa_aligns.get(8)))
+plog('flashmap-tests-done loader-write-delta=' + str(PRELOCK['writes'] - FLASHMAP_BEFORE) + ' nvmc-config=' + hex(int(bus.ReadDoubleWord(0x50039504))))
+"""
+
+# ---- Synthetic write logging proof: execute real Thumb stores from RAM:
+#   STR r1,[r0] ; BX LR   at 0x20000000
+# 1) set NVMC CONFIG.WEN = 1 (Wen) via CPU store
+# 2) write 0xCAFEBABE to loader flash address 0x13FF0 via CPU store
+# 3) restore NVMC CONFIG.WEN = 0 (Ren)
+sysbus WriteDoubleWord 0x20000000 0x47706001
+
+# CONFIG = 1 (Wen)
+cpu SetRegister 0 0x50039504
+cpu SetRegister 1 0x1
+cpu PC 0x20000001
+python """
+cpu.Step(1)
+plog('synth-config-writeback=' + hex(int(bus.ReadDoubleWord(0x50039504))) + ' pc=' + str(cpu.PC))
+"""
+
+# CPU store to loader address 0x13FF0
+cpu SetRegister 0 0x13FF0
+cpu SetRegister 1 0xCAFEBABE
+cpu PC 0x20000001
+python """
+cpu.Step(1)
+plog('synth-loader-readback addr=0x13FF0 value=' + hex(int(bus.ReadDoubleWord(0x13FF0))))
+plog('synth-watchpoint-total-writes=' + str(PRELOCK['writes']) + ' first=' + str(PRELOCK['first']) + ' events=' + str(PRELOCK['events']))
+"""
+
+# CONFIG = 2 (Een) + CPU store 0xFFFFFFFF to loader 0x13000:
+# on nRF5340 this is the page-erase trigger (no ERASEPAGE register).
+cpu SetRegister 0 0x50039504
+cpu SetRegister 1 0x2
+cpu PC 0x20000001
+python """
+cpu.Step(1)
+plog('synth-erase-config-writeback=' + hex(int(bus.ReadDoubleWord(0x50039504))) + ' pc=' + str(cpu.PC))
+"""
+
+cpu SetRegister 0 0x13000
+cpu SetRegister 1 0xFFFFFFFF
+cpu PC 0x20000001
+python """
+cpu.Step(1)
+plog('synth-erase-store-readback addr=0x13000 value=' + hex(int(bus.ReadDoubleWord(0x13000))))
+plog('synth-after-erase-store total-writes=' + str(PRELOCK['writes']) + ' events=' + str(PRELOCK['events']))
+"""
+
+# NVMC ERASEALL register write (logged, NOT executed)
+cpu SetRegister 0 0x5003950C
+cpu SetRegister 1 0x1
+cpu PC 0x20000001
+python """
+cpu.Step(1)
+plog('synth-eraseall-register-test pc=' + str(cpu.PC))
+"""
+
+# CONFIG = 0 (Ren)
+cpu SetRegister 0 0x50039504
+cpu SetRegister 1 0x0
+cpu PC 0x20000001
+python """
+cpu.Step(1)
+plog('synth-final-nvmc-config=' + hex(int(bus.ReadDoubleWord(0x50039504))) + ' pc=' + str(cpu.PC))
+plog('harness-complete')
+"""
+quit

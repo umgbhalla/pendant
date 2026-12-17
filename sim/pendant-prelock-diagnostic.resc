@@ -1,0 +1,69 @@
+:name: pendant-prelock-diagnostic
+:description: Bounded, offline MCUboot/NVMC instrumentation; no erase/program effects.
+#
+# From the repository root:
+#   sim/renode --disable-xwt -P -1 sim/pendant-prelock-diagnostic.resc
+#
+# Loads the private stock dump, steps a fixed instruction budget, then issues
+# a same-value synthetic bus write at loader address 0x100 to prove the flash
+# watchpoint is armed without changing the image bytes.
+
+using sysbus
+mach create "pendant-prelock"
+machine LoadPlatformDescription @sim/nrf5340_prelock.repl
+logLevel 3 sysbus
+
+$stock?=@dumps/flash/app_00000000-00100000.bin
+sysbus LoadBinary $stock 0x0
+sysbus WriteDoubleWord 0x00FF8000 0x50FA50FA
+sysbus WriteDoubleWord 0x00FF801C 0x50FA50FA
+cpu VectorTableOffset 0x0
+
+echo ">>> vector SP:"
+sysbus ReadDoubleWord 0x0
+echo ">>> vector reset PC:"
+sysbus ReadDoubleWord 0x4
+echo ">>> loader test word at 0x100:"
+sysbus ReadDoubleWord 0x100
+
+# Watch aligned word writes throughout the loader region. Renode's bus hook is
+# address-specific; register one for every possible 32-bit word destination.
+python """
+from Antmicro.Renode.Peripherals.Bus import Access, SysbusAccessWidth
+bus = monitor.Machine.SystemBus
+cpu = monitor.Machine["sysbus.cpu"]
+prelock_first_write_seen = False
+
+def on_loader_write(_, address, width, value):
+    global prelock_first_write_seen
+    if not prelock_first_write_seen:
+        prelock_first_write_seen = True
+        cpu.WarningLog(
+            "PRELOCK-FLASH-FIRST-WRITE PC={0} address={1} value={2}".format(
+                str(cpu.PC), str(address), str(value)))
+    if str(address) in ("256", "0x100"):
+        cpu.WarningLog("PRELOCK-SYNTHETIC-STORE PC={0} address={1} value={2}".format(
+            str(cpu.PC), str(address), str(value)))
+
+for address in range(0, 0x14000, 4):
+    bus.AddWatchpointHook(address, SysbusAccessWidth.DoubleWord, Access.Write, on_loader_write)
+print("PRELOCK-WATCHPOINTS armed=0x5000 aligned-word addresses [0x0,0x13FFF]")
+"""
+
+echo ">>> fixed bounded CPU step (30000 instructions)"
+cpu Step 30000
+echo ">>> PC after bounded step:"
+cpu PC
+echo ">>> NVMC READY (expected 1), then set diagnostic CONFIG=1"
+sysbus ReadDoubleWord 0x50039400
+sysbus WriteDoubleWord 0x50039504 1
+echo ">>> synthetic CPU STR r1,[r0] to loader 0x100; same-value data preserves image"
+sysbus WriteDoubleWord 0x20000000 0x47706001
+cpu SetRegister 0 0x100
+cpu SetRegister 1 0x00004B11
+cpu PC 0x20000001
+cpu Step 1
+echo ">>> word at 0x100 after test:"
+sysbus ReadDoubleWord 0x100
+echo ">>> bounded diagnostic complete"
+quit

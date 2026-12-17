@@ -1,0 +1,155 @@
+// nRF5340 application core platform for the OFFLINE pre-lock diagnostic harness.
+// Derived from sim/nrf5340_cpuapp.repl, with two changes needed for pre-lock work:
+//
+// 1. FICR and UICR are real mapped MappedMemory blocks (loaded from our unit's
+//    local dumps by the harness .resc), NOT zero-returning Tag stubs. Stock
+//    SystemInit reads FICR.TRIMCNF (0xFF0300..0xFF03FF) and writes each
+//    (address, value) pair; if FICR reads back zero, it writes 32 words to
+//    address 0x0 and falsely dirties the loader / trips a flash watchpoint.
+// 2. SPU_S at 0x50003000 is modelled by a logging PythonPeripheral (FLASHREGION
+//    PERM at 0x50003600+4*n, RAMREGION at 0x50003700+4*n; writes logged with
+//    CPU PC, readback stored, reset values default 0/unknown).
+//
+// 3. NVMC at 0x50039000 is modelled by a PythonPeripheral that logs CONFIG and
+//    command writes with the CPU PC and always reports READY/READYNEXT = 1 so
+//    stock flash drivers do not spin. It is DELIBERATELY non-destructive:
+//    erase/program effects are not simulated (flash is Renode MappedMemory and
+//    CPU stores still physically update the emulator's RAM copy; the real
+//    dump file is never written).
+//
+// nRF5340 NVMC register map (checked against NCS v3.4.0 MDK
+// nrf5340_application.h / nrf5340_application_bitfields.h):
+//   READY              0x400  bit0=1 ready
+//   READYNEXT (READY2) 0x408  bit0=1 ready for next write
+//   CONFIG             0x504  WEN bits[2:0]: 0=Ren, 1=Wen, 2=Een, 4=PEen
+//   ERASEALL           0x50C  write 1 -> erase all (logged, NOT executed)
+//   ERASEPAGEPARTIALCFG 0x51C partial erase duration
+//   CONFIGNS           0x584  non-secure WEN
+//   WRITEUICRNS        0x588  non-secure APPROTECT write
+// There is NO ERASEPAGE/ERASEPAGEPARTIAL/ERASEUICR on nRF5340 (those are
+// nRF52-style offsets; 0x508/0x510/0x514/0x518 are reserved here). On nRF5340
+// page erase is performed by writing 0xFFFFFFFF to a flash page address while
+// CONFIG.WEN = Een (nrf_nvmc.h: nrf_nvmc_page_erase_start falls back to
+// *(volatile uint32_t *)page_addr = 0xFFFFFFFF). The harness flash watchpoint
+// logs such stores as target-address writes with the CPU PC.
+//
+// Unmodelled blocks remain Tagged so stray accesses are muted/return 0.
+
+nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+    -> cpu@0
+
+cpu: CPU.CortexM @ sysbus
+    cpuType: "cortex-m33"
+    nvic: nvic
+
+flash: Memory.MappedMemory @ sysbus 0x0
+    size: 0x100000
+
+ram: Memory.MappedMemory @ sysbus 0x20000000
+    size: 0x80000
+
+ficr: Memory.MappedMemory @ sysbus 0x00FF0000
+    size: 0x1000
+
+uicr: Memory.MappedMemory @ sysbus 0x00FF8000
+    size: 0x1000
+
+uart0: UART.NRF52840_UART @ sysbus 0x50008000
+    easyDMA: true
+    -> nvic@8
+
+uart1: UART.NRF52840_UART @ sysbus 0x50009000
+    easyDMA: true
+    -> nvic@9
+
+clock: Miscellaneous.NRF_CLOCK @ sysbus 0x50005000
+    -> nvic@5
+
+nvmc: Python.PythonPeripheral @ sysbus 0x50039000
+    size: 0x590
+    initable: true
+    script: '''
+def _pc():
+    try:
+        return str(self.GetMachine().SystemBus.GetCPUs()[0].PC)
+    except Exception as e:
+        return "unknown(" + str(e) + ")"
+
+if request.IsInit:
+    regs = {0x504: 0, 0x51C: 0, 0x584: 0}
+    self.WarningLog("PRELOCK-NVMC-INIT base=0x50039000 READY=1 READYNEXT=1 non_destructive=true")
+elif request.IsRead:
+    off = request.Offset
+    if off in (0x400, 0x408):
+        request.Value = 1                      # READY / READYNEXT always set
+    elif off in (0x504, 0x51C, 0x584):
+        request.Value = regs.get(off, 0)
+    else:
+        request.Value = 0
+elif request.IsWrite:
+    off = request.Offset
+    val = request.Value
+    pc = _pc()
+    if off == 0x504:
+        old = regs.get(0x504, 0)
+        regs[0x504] = val
+        mode = {0: "READONLY(Ren)", 1: "WRITE(Wen)", 2: "ERASE(Een)", 4: "PARTIAL_ERASE(PEen)"}.get(val, "UNKNOWN")
+        self.WarningLog("PRELOCK-NVMC-WRITE pc=" + pc + " reg=CONFIG offset=0x504 old=" + hex(old) + " new=" + hex(val) + " mode=" + mode)
+    elif off == 0x50C:
+        self.WarningLog("PRELOCK-NVMC-WRITE pc=" + pc + " reg=ERASEALL offset=0x50C value=" + hex(val) + " NOT_EXECUTED")
+    elif off == 0x51C:
+        regs[0x51C] = val
+        self.WarningLog("PRELOCK-NVMC-WRITE pc=" + pc + " reg=ERASEPAGEPARTIALCFG offset=0x51C value=" + hex(val))
+    elif off == 0x584:
+        regs[0x584] = val
+        self.WarningLog("PRELOCK-NVMC-WRITE pc=" + pc + " reg=CONFIGNS offset=0x584 value=" + hex(val))
+    elif off == 0x588:
+        self.WarningLog("PRELOCK-NVMC-WRITE pc=" + pc + " reg=WRITEUICRNS offset=0x588 value=" + hex(val) + " NOT_EXECUTED")
+    elif off in (0x508, 0x510, 0x514, 0x518):
+        self.WarningLog("PRELOCK-NVMC-WRITE pc=" + pc + " RESERVED_NRF52_ONLY offset=" + hex(off) + " value=" + hex(val) + " IGNORED")
+    else:
+        self.WarningLog("PRELOCK-NVMC-WRITE pc=" + pc + " offset=" + hex(off) + " value=" + hex(val))
+'''
+
+spu: Python.PythonPeripheral @ sysbus 0x50003000
+    size: 0xC00
+    initable: true
+    script: '''
+def _pc():
+    try:
+        return str(self.GetMachine().SystemBus.GetCPUs()[0].PC)
+    except Exception as e:
+        return "unknown(" + str(e) + ")"
+
+if request.IsInit:
+    regs = {}
+    self.WarningLog("PRELOCK-SPU-INIT base=0x50003000 FLASHREGION_PERM=0x50003600 RAMREGION_PERM=0x50003700 default_read=0 logging=true")
+elif request.IsRead:
+    off = request.Offset
+    request.Value = regs.get(off, 0)
+elif request.IsWrite:
+    off = request.Offset
+    val = request.Value
+    regs[off] = val
+    pc = _pc()
+    ip = 0x50003000 + off
+    if 0x600 <= off < 0x700:
+        idx = (off - 0x600) // 4
+        self.WarningLog("PRELOCK-SPU-WRITE pc=" + pc + " reg=FLASHREGION[" + str(idx) + "].PERM offset=" + hex(off) + " address=" + hex(ip) + " value=" + hex(val))
+    elif 0x700 <= off < 0x800:
+        idx = (off - 0x700) // 4
+        self.WarningLog("PRELOCK-SPU-WRITE pc=" + pc + " reg=RAMREGION[" + str(idx) + "].PERM offset=" + hex(off) + " address=" + hex(ip) + " value=" + hex(val))
+    else:
+        self.WarningLog("PRELOCK-SPU-WRITE pc=" + pc + " offset=" + hex(off) + " address=" + hex(ip) + " value=" + hex(val))
+'''
+
+sysbus:
+    init:
+        Tag <0x50039590, 0x50039FFF> "NVMC_OUTSIDE_REGS_ERRATA160"
+        Tag <0x50015000, 0x50015FFF> "REGULATORS_OSC"
+        Tag <0x50840000, 0x50840FFF> "SPU"
+        Tag <0x50842500, 0x508427FF> "GPIO_P0"
+        Tag <0x50842800, 0x50842AFF> "GPIO_P1"
+        Tag <0x50844000, 0x50845FFF> "CRYPTOCELL"
+        Tag <0x5000A000, 0x5000AFFF> "SPIM4_NAND"
+        Tag <0x50028000, 0x50028FFF> "IPC"

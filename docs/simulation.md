@@ -195,3 +195,15 @@ real peripherals on hardware — that is what the runbook's backup protects agai
 | \`sim/nrf52840-smoke.resc\` | proof the simulator works (Zephyr shell, UART) |
 | \`sim/nrf5340_cpuapp.repl\` | hand-written nRF5340 app-core platform |
 | \`sim/pendant-boot-sanity.resc\` | load MCUboot+app, check vector table + reset handler |
+| \`sim/nrf5340_prelock_harness.repl\` | pre-lock platform: mapped FICR/UICR + logging non-destructive nRF5340 NVMC model |
+| \`sim/pendant-prelock-harness.resc\` | bounded loader step + full-range flash write watchpoint + synthetic NVMC/write proof |
+| \`docs/prelock-sim-harness.md\` | exact commands, verified output, NVMC map/FICR caveat, limits, next experiment |
+
+### 5b. Offline pre-lock harness
+
+For pre-lock investigation (NVMC register model, full loader-range write
+watchpoint, synthetic write/erase logging) use
+\`sim/pendant-prelock-harness.resc\`; see
+[prelock-sim-harness.md](prelock-sim-harness.md). Note: the base platform's
+zero-returning FICR tag makes stock \`SystemInit\` TRIMCNF writes target
+address \`0x0\`; the pre-lock platform loads the unit's FICR/UICR dumps instead.

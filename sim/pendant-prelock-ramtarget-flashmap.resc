@@ -1,0 +1,128 @@
+:name: pendant-prelock-ramtarget-flashmap
+:description: Offline nRF5340 pre-lock direct-call test of flash_map pointer
+:description: redirect to a fake SRAM flash_area entry {id=5, fa_off=0,
+:description: fa_size=0x14000, fa_dev=0x104AC}, verifying flash_area_open(5),
+:description: real internal-flash erase/write wrappers, and NVMC/flash-store
+:description: addresses near 0 (emulator memory only; dump files read-only).
+#
+# Run from repository root:
+#   sim/renode --disable-xwt -P -1 sim/pendant-prelock-ramtarget-flashmap.resc
+#
+# LOCAL/OFFLINE ONLY. Reads dumps/flash/* read-only; never modifies dump files.
+# The NVMC peripheral is the harness's non-destructive logging model; any CPU
+# flash stores only mutate the in-process Renode MappedMemory copy.
+
+$stock?=@dumps/flash/app_00000000-00100000.bin
+
+using sysbus
+mach create "pendant-prelock-ramtarget-flashmap"
+machine LoadPlatformDescription @sim/nrf5340_prelock_harness.repl
+logLevel 3 sysbus
+
+sysbus LoadBinary $stock 0x0
+cpu VectorTableOffset 0x0
+
+# Sentinel (Thumb NOPs; CPU hook intercepts return here).
+sysbus WriteDoubleWord 0x2007FF00 0xBF00BF00
+
+# Fake flash_map entry at 0x20060000:
+#   +0  fa_id byte = 5 (rest of first word zero)
+#   +4  fa_off  = 0x0
+#   +8  fa_size = 0x14000
+#   +12 fa_dev  = 0x000104AC (real internal flash device)
+sysbus WriteDoubleWord 0x20060000 0x00000005
+sysbus WriteDoubleWord 0x20060004 0x00000000
+sysbus WriteDoubleWord 0x20060008 0x00014000
+sysbus WriteDoubleWord 0x2006000C 0x000104AC
+# Redirect global flash_map pointer at 0x2000211C.
+sysbus WriteDoubleWord 0x2000211C 0x20060000
+# Source bytes for flash_area_write (0x11223344).
+sysbus WriteDoubleWord 0x20060040 0x11223344
+# Out pointer slot for flash_area_open.
+sysbus WriteDoubleWord 0x20060020 0
+
+# Emulate post-success device state for real internal flash device 0x104AC:
+# state ptr = 0x200022D6; state[0]=init_res=0, state[1]=initialized=1.
+sysbus WriteByte 0x200022D6 0x00
+sysbus WriteByte 0x200022D7 0x01
+
+python """
+from Antmicro.Renode.Logging.Profiling import MemoryOperation
+cpu = monitor.Machine['sysbus.cpu']
+bus = monitor.Machine.SystemBus
+WRITE_OPS = (MemoryOperation.MemoryWrite, MemoryOperation.MemoryIOWrite)
+SENT = {'hit': False, 'r0': None, 'sp': None, 'lr': None, 'pc': None}
+EV = {'total': 0, 'nvmc_config': [], 'flash_writes': []}
+
+def sentinel_hook(c, _):
+    SENT['hit'] = True
+    SENT['r0'] = c.GetRegister(0).RawValue
+    SENT['sp'] = c.GetRegister(13).RawValue
+    SENT['lr'] = c.GetRegister(14).RawValue
+    SENT['pc'] = str(c.PC)
+
+def flash_mem_hook(pc, op, vaddr, paddr, width, value):
+    if not (op == WRITE_OPS[0] or op == WRITE_OPS[1]):
+        return
+    pa = int(paddr)
+    va = int(vaddr)
+    w = int(width)
+    v = int(value)
+    pcv = int(pc)
+    if pa == 0x50039504:
+        EV['nvmc_config'].append((pcv, v))
+        cpu.WarningLog('RAMTARGET-FLASHMAP NVMC-CONFIG pc=' + hex(pcv) + ' value=' + hex(v))
+        return
+    if pa < 0x14000:
+        EV['total'] += 1
+        if len(EV['flash_writes']) < 32:
+            EV['flash_writes'].append((pcv, pa, w, v))
+        cpu.WarningLog('RAMTARGET-FLASHMAP FLASH-WRITE pc=' + hex(pcv) + ' addr=' + hex(pa) + ' width=' + str(w) + ' value=' + hex(v & 0xFFFFFFFF))
+
+def stock_call(fn, args, max_steps=20000):
+    SENT['hit'] = False
+    SENT['r0'] = None
+    SENT['sp'] = None
+    SENT['lr'] = None
+    SENT['pc'] = None
+    for i in range(len(args)):
+        cpu.SetRegisterUlong(i, int(args[i]))
+    cpu.SetRegisterUlong(13, 0x2004F860)
+    cpu.SetRegisterUlong(14, 0x2007FF01)
+    monitor.Parse('cpu PC 0x%x' % (int(fn) | 1))
+    n = 0
+    while n < max_steps and not SENT['hit']:
+        cpu.Step(1)
+        n += 1
+    return n, SENT['r0']
+
+cpu.AddHook(0x2007FF00, sentinel_hook)
+cpu.SetHookAtMemoryAccess(flash_mem_hook)
+
+# Initialize internal flash driver mutex/layout via stock nrf_flash_init 0x68E8
+# (same init the boot path runs): sets dev_layout 0x2000638C/0x20006390.
+steps_init, rc_init = stock_call(0x68E8, ())
+cpu.WarningLog('RAMTARGET-FLASHMAP nrf_flash_init steps=' + str(steps_init) + ' rc=' + ('None' if rc_init is None else hex(rc_init)) + ' pages_count=' + hex(int(bus.ReadDoubleWord(0x2000638C))) + ' pages_size=' + hex(int(bus.ReadDoubleWord(0x20006390))) + ' sentinel=' + str(SENT['hit']))
+
+# 1) flash_area_open(5, &out) via redirected flash_map.
+steps_o, rc_o = stock_call(0x2310, (5, 0x20060020))
+out = int(bus.ReadDoubleWord(0x20060020))
+cpu.WarningLog('RAMTARGET-FLASHMAP open5 steps=' + str(steps_o) + ' rc=' + ('None' if rc_o is None else hex(rc_o)) + ' out=' + hex(out) + ' expect_out=0x20060000 sentinel=' + str(SENT['hit']))
+
+# Negative open test: entry id 4 should be -2 (ENOENT).
+steps_n, rc_n = stock_call(0x2310, (4, 0x20060020))
+cpu.WarningLog('RAMTARGET-FLASHMAP open4 steps=' + str(steps_n) + ' rc=' + ('None' if rc_n is None else hex(rc_n)) + ' expect=-2(ENOENT)')
+
+# 2) flash_area_erase(fap,0,0x1000) -> real internal flash driver erase at addr 0.
+ev_before = EV['total']; cfg_before = len(EV['nvmc_config']); fw_before = len(EV['flash_writes'])
+steps_e, rc_e = stock_call(0xCF1C, (0x20060000, 0, 0x1000))
+cpu.WarningLog('RAMTARGET-FLASHMAP erase steps=' + str(steps_e) + ' rc=' + ('None' if rc_e is None else hex(rc_e)) + ' flash_write_delta=' + str(EV['total'] - ev_before) + ' nvmc_config_delta=' + str(len(EV['nvmc_config']) - cfg_before) + ' first_events=' + str(EV['flash_writes'][fw_before:fw_before+6]))
+
+# 3) flash_area_write(fap,0,0x20060040,4) -> driver write at addr 0.
+ev_before = EV['total']; cfg_before = len(EV['nvmc_config']); fw_before = len(EV['flash_writes'])
+steps_w, rc_w = stock_call(0xCEF2, (0x20060000, 0, 0x20060040, 4))
+cpu.WarningLog('RAMTARGET-FLASHMAP write steps=' + str(steps_w) + ' rc=' + ('None' if rc_w is None else hex(rc_w)) + ' flash_write_delta=' + str(EV['total'] - ev_before) + ' nvmc_config_delta=' + str(len(EV['nvmc_config']) - cfg_before) + ' first_events=' + str(EV['flash_writes'][fw_before:fw_before+6]))
+
+cpu.WarningLog('RAMTARGET-FLASHMAP summary total_flash_writes=' + str(EV['total']) + ' nvmc_config_writes=' + str(len(EV['nvmc_config'])) + ' readback_addr0=' + hex(int(bus.ReadDoubleWord(0x0))) + ' readback_addr0x1000=' + hex(int(bus.ReadDoubleWord(0x1000))))
+"""
+quit

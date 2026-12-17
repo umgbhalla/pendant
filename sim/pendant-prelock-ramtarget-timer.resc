@@ -1,0 +1,89 @@
+:name: pendant-prelock-ramtarget-timer
+:description: Offline nRF5340 pre-lock direct-call test of timer expiry_fn overwrite
+:description: (0x20002338 -> Thumb payload at 0x20060000), stock loader only,
+:description: bounded CPU.Step with sentinel; no device access, no real flash.
+#
+# Run from repository root:
+#   sim/renode --disable-xwt -P -1 sim/pendant-prelock-ramtarget-timer.resc
+#
+# LOCAL/OFFLINE ONLY. Reads dumps/flash/* read-only; never modifies dump files.
+
+$stock?=@dumps/flash/app_00000000-00100000.bin
+
+using sysbus
+mach create "pendant-prelock-ramtarget-timer"
+machine LoadPlatformDescription @sim/nrf5340_prelock_harness.repl
+logLevel 3 sysbus
+
+sysbus LoadBinary $stock 0x0
+cpu VectorTableOffset 0x0
+
+# Sentinel (Thumb NOPs; CPU hook intercepts return here).
+sysbus WriteDoubleWord 0x2007FF00 0xBF00BF00
+
+# Tiny Thumb payload at 0x20060000:
+#   ldr r0,[pc,#8]  ; 0x20060014
+#   ldr r1,[pc,#12] ; 0xC0DE1234
+#   str r1,[r0]
+#   bx lr
+# Literals at 0x2006000C (marker addr), 0x20060010 (marker value).
+sysbus WriteDoubleWord 0x20060000 0x49034802
+sysbus WriteDoubleWord 0x20060004 0x47706001
+sysbus WriteDoubleWord 0x20060008 0xBF00BF00
+sysbus WriteDoubleWord 0x2006000C 0x20060014
+sysbus WriteDoubleWord 0x20060010 0xC0DE1234
+
+# Timer object fields (network_core_finished_check_timer = 0x20002318).
+sysbus WriteDoubleWord 0x20002318 0
+sysbus WriteDoubleWord 0x2000231C 0
+sysbus WriteDoubleWord 0x20002320 0x0000AE55
+sysbus WriteDoubleWord 0x20002324 0
+sysbus WriteDoubleWord 0x20002328 0
+sysbus WriteDoubleWord 0x2000232C 0
+sysbus WriteDoubleWord 0x20002330 0x20002330
+sysbus WriteDoubleWord 0x20002334 0x20002330
+sysbus WriteDoubleWord 0x20002338 0x20060001
+sysbus WriteDoubleWord 0x2000233C 0
+sysbus WriteDoubleWord 0x20002340 0
+sysbus WriteDoubleWord 0x20002344 0
+sysbus WriteDoubleWord 0x20002348 0
+sysbus WriteDoubleWord 0x2000234C 0
+
+python """
+cpu = monitor.Machine['sysbus.cpu']
+bus = monitor.Machine.SystemBus
+SENT = {'hit': False, 'r0': None, 'sp': None, 'lr': None, 'pc': None}
+PAY = {'hit': False, 'pc': None, 'lr': None}
+
+def sentinel_hook(c, _):
+    SENT['hit'] = True
+    SENT['r0'] = c.GetRegister(0).RawValue
+    SENT['sp'] = c.GetRegister(13).RawValue
+    SENT['lr'] = c.GetRegister(14).RawValue
+    SENT['pc'] = str(c.PC)
+
+def payload_hook(c, _):
+    PAY['hit'] = True
+    PAY['pc'] = str(c.PC)
+    PAY['lr'] = c.GetRegister(14).RawValue
+
+cpu.AddHook(0x2007FF00, sentinel_hook)
+cpu.AddHook(0x20060000, payload_hook)
+
+cpu.WarningLog('RAMTARGET-TIMER setup timer=0x20002318 expiry_fn=' + hex(int(bus.ReadDoubleWord(0x20002338))) + ' payload_word=' + hex(int(bus.ReadDoubleWord(0x20060000))) + ' marker_before=' + hex(int(bus.ReadDoubleWord(0x20060014))))
+
+cpu.SetRegisterUlong(0, 0x20002318)
+cpu.SetRegisterUlong(13, 0x2004F860)
+cpu.SetRegisterUlong(14, 0x2007FF01)
+monitor.Parse('cpu PC 0xae55')
+
+n = 0
+while n < 5000 and not SENT['hit']:
+    cpu.Step(1)
+    n += 1
+
+marker = int(bus.ReadDoubleWord(0x20060014))
+cpu.WarningLog('RAMTARGET-TIMER result steps=' + str(n) + ' sentinel_hit=' + str(SENT['hit']) + ' sentinel_pc=' + str(SENT['pc']) + ' sentinel_r0=' + ('None' if SENT['r0'] is None else hex(SENT['r0'])) + ' sentinel_sp=' + ('None' if SENT['sp'] is None else hex(SENT['sp'])) + ' sentinel_lr=' + ('None' if SENT['lr'] is None else hex(SENT['lr'])))
+cpu.WarningLog('RAMTARGET-TIMER payload_hit=' + str(PAY['hit']) + ' payload_pc=' + str(PAY['pc']) + ' payload_lr=' + ('None' if PAY['lr'] is None else hex(PAY['lr'])) + ' marker=' + hex(marker) + ' status=' + hex(int(bus.ReadDoubleWord(0x20002348))))
+"""
+quit

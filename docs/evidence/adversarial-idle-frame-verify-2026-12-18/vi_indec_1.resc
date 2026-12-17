@@ -1,0 +1,45 @@
+$stock?=@/Users/zeus/hub/pendant/dumps/flash/app_00000000-00100000.bin
+using sysbus
+mach create "viid1"
+machine LoadPlatformDescription @/Users/zeus/hub/pendant/sim/nrf5340_prelock_harness.repl
+logLevel 2 sysbus
+sysbus LoadBinary $stock 0x0
+cpu VectorTableOffset 0x0
+python """
+import traceback
+cpu=monitor.Machine['sysbus.cpu']; bus=monitor.Machine.SystemBus
+def rd(path):
+    raw=open(path,'rb').read()
+    if isinstance(raw,str): raw=raw.encode('latin1')
+    return [b if isinstance(b,int) else ord(b) for b in raw]
+try:
+    bus.WriteDoubleWord(0x2007FF00,0xbf00e7fe)
+    prefix=rd('/private/tmp/vi_prefix1.bin')
+    for i,b in enumerate(prefix): bus.WriteByte(0x200069EB+i,b)
+    ln=rd('/private/tmp/vi_exploit_line1.bin')
+    for i,b in enumerate(ln): bus.WriteByte(0x200079EC+i,b)
+    bus.WriteByte(0x200079EC+len(ln),0)
+    doff=0x20060010; bus.WriteDoubleWord(doff,93)
+    cpu.SetRegisterUlong(0,len(ln)-1)
+    cpu.SetRegisterUlong(1,doff)
+    cpu.SetRegisterUlong(13,0x2004F7E0)
+    cpu.SetRegisterUlong(14,0x2007FF01)
+    monitor.Parse('cpu PC 0x%x' % (0x3eb7 if False else 0x3eb9))
+    hit=False
+    for i in range(500):
+        cpu.Step(200)
+        if cpu.GetRegister(15).RawValue==0x2007FF00: hit=True; break
+    cur=int(bus.ReadDoubleWord(doff))
+    exp=rd('/private/tmp/vi_prefix1.bin') + __import__('base64').b64decode(bytes(bytearray(ln[2:-1])).decode('ascii')) if False else None
+    cpu.WarningLog('VIID line=1 hit='+str(hit)+' r0='+hex(cpu.GetRegister(0).RawValue)+' dec_off='+str(cur))
+    # compare dec_buf against expected model prefix for this line
+    import base64 as b64
+    exp = rd('/private/tmp/vi_prefix1.bin')
+    chunk = [ord(x) if isinstance(x,str) else x for x in b64.b64decode(''.join(chr(x) for x in ln[2:-1]))]
+    exp = exp + chunk
+    got=[bus.ReadByte(0x200069EB+i) for i in range(len(exp))]
+    cpu.WarningLog('VIID line=1 decbuf_len='+str(len(exp))+' match='+str(got==exp))
+except Exception as e:
+    cpu.WarningLog('VIID EXC '+traceback.format_exc())
+"""
+quit

@@ -1,0 +1,36 @@
+$stock?=@/Users/zeus/hub/pendant/dumps/flash/app_00000000-00100000.bin
+using sysbus
+mach create "visc"
+machine LoadPlatformDescription @/Users/zeus/hub/pendant/sim/nrf5340_prelock_harness.repl
+logLevel 2 sysbus
+sysbus LoadBinary $stock 0x0
+cpu VectorTableOffset 0x0
+python """
+import traceback
+cpu=monitor.Machine['sysbus.cpu']; bus=monitor.Machine.SystemBus
+try:
+    raw=open('/private/tmp/vi_payload207.bin','rb').read()
+    payload=[b if isinstance(b,int) else ord(b) for b in raw]
+    p=0x200069f5
+    for i,b in enumerate(payload): bus.WriteByte(p+i,b)
+    cpu.WarningLog('VISC bytes6a70='+''.join('%02x'%bus.ReadByte(0x20006a70+i) for i in range(16))+' bytes6ab4='+''.join('%02x'%bus.ReadByte(0x20006ab4+i) for i in range(16)))
+    bus.WriteDoubleWord(0x20060000,0)
+    # initial idle frame as stock setup: D040=entry, r1-r3=0, r12/LR uninit 0, PC=C59A, xPSR=01000000
+    bus.WriteDoubleWord(0x2004D040,0xFCFD)
+    bus.WriteDoubleWord(0x2004D044,0)
+    bus.WriteDoubleWord(0x2004D048,0)
+    bus.WriteDoubleWord(0x2004D04C,0)
+    bus.WriteDoubleWord(0x2004D050,0)
+    bus.WriteDoubleWord(0x2004D054,0)
+    bus.WriteDoubleWord(0x2004D058,0x20006A71)
+    bus.WriteDoubleWord(0x2004D05C,0x01000000)
+    cpu.SetRegisterUlong(13,0x2004D040)
+    monitor.Parse('cpu PC 0x20006A70')
+    cpu.WarningLog('VISC before step pc='+hex(cpu.GetRegister(15).RawValue)+' sp='+hex(cpu.GetRegister(13).RawValue)+' marker='+hex(int(bus.ReadDoubleWord(0x20060000))))
+    for k in range(10):
+        cpu.Step(1)
+        cpu.WarningLog('VISC step '+str(k)+' pc='+hex(cpu.GetRegister(15).RawValue)+' r1='+hex(cpu.GetRegister(1).RawValue)+' r2='+hex(cpu.GetRegister(2).RawValue)+' marker='+hex(int(bus.ReadDoubleWord(0x20060000))))
+except Exception as e:
+    cpu.WarningLog('VISC EXC '+traceback.format_exc())
+"""
+quit

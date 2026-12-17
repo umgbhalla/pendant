@@ -1,0 +1,43 @@
+// nRF5340 app-core diagnostic overlay. The base platform supplies CPU, memory
+// and peripherals; this replaces the NVMC tag with a logging, non-destructive
+// register stub. It deliberately does not emulate erase/program effects.
+using "sim/nrf5340_cpuapp.repl"
+
+nvmc: Python.PythonPeripheral @ sysbus 0x50039000
+    size: 0x1000
+    initable: true
+    script: '''
+if request.IsInit:
+    regs = {0x504: 0}
+    print("NVMC-STUB READY: writes are logged; erase/program effects are disabled")
+elif request.IsRead:
+    # READY and READYNEXT are immediately ready in this bounded diagnostic stub.
+    if request.Offset in (0x400, 0x408):
+        request.Value = 1
+    elif request.Offset == 0x504:
+        request.Value = regs.get(0x504, 0)
+    else:
+        request.Value = 0
+elif request.IsWrite:
+    try:
+        pc = machine.SystemBus.GetCPU(0).PC
+    except:
+        pc = -1
+    if request.Offset == 0x504:
+        regs[0x504] = request.Value
+        self.InfoLog("NVMC-WRITE PC={0} CONFIG={1}".format(str(pc), str(request.Value)))
+    elif request.Offset in (0x508, 0x50C, 0x514, 0x518, 0x51C, 0x520):
+        names = {
+            0x508: "ERASEPAGE",
+            0x50C: "ERASEALL",
+            0x514: "ERASEUICR",
+            0x518: "ERASEPAGEPARTIAL",
+            0x51C: "ERASEPAGEPARTIALCFG",
+            0x520: "ERASEALLNS"
+        }
+        self.InfoLog("NVMC-COMMAND PC={0} {1} value/target={2} (NOT EXECUTED)".format(
+            str(pc), names[request.Offset], str(request.Value)))
+    else:
+        self.InfoLog("NVMC-WRITE PC={0} offset={1} value={2}".format(
+            str(pc), str(request.Offset), str(request.Value)))
+'''

@@ -1,0 +1,58 @@
+$stock?=@/Users/zeus/hub/pendant/dumps/flash/app_00000000-00100000.bin
+using sysbus
+mach create "vibs2"
+machine LoadPlatformDescription @/Users/zeus/hub/pendant/sim/nrf5340_prelock_harness.repl
+logLevel 2 sysbus
+sysbus LoadBinary $stock 0x0
+# make bs_upload failure branch spin at 0x3c46 (after map_decode_bulk) so we can inspect memory
+sysbus WriteDoubleWord 0x3c46 0xbf00e7fe
+cpu VectorTableOffset 0x0
+python """
+import time,traceback
+cpu=monitor.Machine['sysbus.cpu']; bus=monitor.Machine.SystemBus
+try:
+    raw=open('/private/tmp/vi_payload207.bin','rb').read()
+    payload=[b if isinstance(b,int) else ord(b) for b in raw]
+    p=0x200069f5
+    for i,b in enumerate(payload): bus.WriteByte(p+i,b)
+    # canary initial idle frame at D040..D05F
+    for i in range(0,32,4): bus.WriteDoubleWord(0x2004D040+i, 0xA5A50000+i)
+    # canary realistic active idle frame at D028..D047 with active PC/xPSR at D040/D044
+    for i in range(0,32,4): bus.WriteDoubleWord(0x2004D028+i, 0x5A5A0000+i)
+    bus.WriteDoubleWord(0x2004D040,0x12344AA8)
+    bus.WriteDoubleWord(0x2004D044,0x01000000)
+    S={'calls':0,'min_sp':0xffffffff,'depth_sp':{}}
+    def anyhook(c,_):
+        sp=c.GetRegister(13).RawValue
+        S['calls']+=1
+        if sp < S['min_sp']: S['min_sp']=sp
+        if S['calls'] in (1,2,121,122,123): S['depth_sp'][S['calls']]=sp
+    cpu.AddHook(0xe594,anyhook)
+    cpu.SetRegisterUlong(0,p)
+    cpu.SetRegisterUlong(1,len(payload))
+    cpu.SetRegisterUlong(13,0x2004f808)
+    cpu.SetRegisterUlong(14,0x2007FF01)
+    monitor.Parse('cpu PC 0x%x' % 0x3bcd)
+    t0=time.time(); hit=False
+    for i in range(1000):
+        cpu.Step(200)
+        if cpu.GetRegister(15).RawValue==0x3c46:
+            hit=True; break
+    cpu.WarningLog('VIBS hit_spin='+str(hit)+' calls='+str(S['calls'])+' min_entry_sp='+hex(S['min_sp'])+' depth_sp='+str({k:hex(v) for k,v in S['depth_sp'].items()})+' dt='+str(round(time.time()-t0,3)))
+    vals=[]
+    for a in range(0x2004D020,0x2004D078,4): vals.append((hex(a),hex(int(bus.ReadDoubleWord(a)))))
+    cpu.WarningLog('VIBS mem_after='+str(vals))
+    cpu.WarningLog('VIBS slots initial_pc_xpsr='+hex(int(bus.ReadDoubleWord(0x2004D058)))+','+hex(int(bus.ReadDoubleWord(0x2004D05C)))+' active_pc_xpsr='+hex(int(bus.ReadDoubleWord(0x2004D040)))+','+hex(int(bus.ReadDoubleWord(0x2004D044))))
+    # Now manually execute from the initial-frame PC/xPSR values as if exception return loaded them
+    bus.WriteDoubleWord(0x20060000,0)
+    pcslot=int(bus.ReadDoubleWord(0x2004D058)); xpsr=int(bus.ReadDoubleWord(0x2004D05C))
+    for r,off in [(0,0),(1,4),(2,8),(3,12),(12,16),(14,20)]:
+        cpu.SetRegisterUlong(r,int(bus.ReadDoubleWord(0x2004D040+off)))
+    cpu.SetRegisterUlong(13,0x2004D060)
+    monitor.Parse('cpu PC 0x%x' % (pcslot & 0xfffffffe))
+    for k in range(12): cpu.Step(1)
+    cpu.WarningLog('VIBS manual_exec pc='+hex(cpu.GetRegister(15).RawValue)+' sp='+hex(cpu.GetRegister(13).RawValue)+' marker='+hex(int(bus.ReadDoubleWord(0x20060000))))
+except Exception as e:
+    cpu.WarningLog('VIBS EXC '+traceback.format_exc())
+"""
+quit

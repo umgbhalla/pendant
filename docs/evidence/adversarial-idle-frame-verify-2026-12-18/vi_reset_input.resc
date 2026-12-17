@@ -1,0 +1,40 @@
+$stock?=@/Users/zeus/hub/pendant/dumps/flash/app_00000000-00100000.bin
+using sysbus
+mach create "viri"
+machine LoadPlatformDescription @/Users/zeus/hub/pendant/sim/nrf5340_prelock_harness.repl
+logLevel 2 sysbus
+sysbus LoadBinary $stock 0x0
+sysbus WriteDoubleWord 0xceac 0x47704770
+# make k_sleep spin so we can observe entry args to k_sleep from bs_reset
+sysbus WriteDoubleWord 0xab08 0xbf00e7fe
+cpu VectorTableOffset 0x0
+python """
+import traceback
+cpu=monitor.Machine['sysbus.cpu']; bus=monitor.Machine.SystemBus
+def rd(path):
+    raw=open(path,'rb').read()
+    if isinstance(raw,str): raw=raw.encode('latin1')
+    return [b if isinstance(b,int) else ord(b) for b in raw]
+try:
+    bus.WriteDoubleWord(0x20070000,0xbf004770)
+    bus.WriteDoubleWord(0x20070010,0); bus.WriteDoubleWord(0x20070014,0x20070001)
+    bus.WriteDoubleWord(0x20005810,0x20070010)
+    bus.WriteDoubleWord(0x20000000,0) # PCD magic default -> status not COPY
+    smp=rd('/private/tmp/vi_reset_smp.bin')
+    for i,b in enumerate(smp): bus.WriteByte(0x200069ED+i,b)
+    cpu.SetRegisterUlong(0,0x200069ED)
+    cpu.SetRegisterUlong(1,len(smp))
+    cpu.SetRegisterUlong(13,0x2004F808)
+    cpu.SetRegisterUlong(14,0x2007FF01)
+    monitor.Parse('cpu PC 0x%x' % (0x43a8|1))
+    hitks=False; hitreset=False; steps=0
+    for i in range(1000):
+        cpu.Step(20); steps+=20
+        pc=cpu.GetRegister(15).RawValue
+        if 0x4438<=pc<=0x4446: hitreset=True
+        if pc==0xab08: hitks=True; break
+    cpu.WarningLog('VIRI reached_reset='+str(hitreset)+' reached_k_sleep='+str(hitks)+' pc='+hex(cpu.GetRegister(15).RawValue)+' sp='+hex(cpu.GetRegister(13).RawValue)+' r0='+hex(cpu.GetRegister(0).RawValue)+' r1='+hex(cpu.GetRegister(1).RawValue)+' steps='+str(steps))
+except Exception as e:
+    cpu.WarningLog('VIRI EXC '+traceback.format_exc())
+"""
+quit

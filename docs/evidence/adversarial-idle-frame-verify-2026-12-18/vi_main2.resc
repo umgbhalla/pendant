@@ -1,0 +1,44 @@
+$stock?=@/Users/zeus/hub/pendant/dumps/flash/app_00000000-00100000.bin
+$ficr?=@/Users/zeus/hub/pendant/dumps/flash/ficr_00ff0000-00ff1000.bin
+$uicr?=@/Users/zeus/hub/pendant/dumps/flash/uicr_00ff8000-00ff9000.bin
+using sysbus
+mach create "vim2"
+machine LoadPlatformDescription @/Users/zeus/hub/pendant/sim/nrf5340_prelock_harness.repl
+logLevel 2 sysbus
+sysbus LoadBinary $stock 0x0
+sysbus LoadBinary $ficr 0x00FF0000
+sysbus LoadBinary $uicr 0x00FF8000
+sysbus WriteDoubleWord 0x00FF8000 0x50FA50FA
+sysbus WriteDoubleWord 0x00FF801C 0x50FA50FA
+cpu VectorTableOffset 0x0
+python """
+import time,traceback
+try:
+    cpu=monitor.Machine['sysbus.cpu']; bus=monitor.Machine['systembus'] if False else monitor.Machine.SystemBus
+    t0=time.time()
+    cpu.Step(2300000)
+    cpu.WarningLog('VIM2 pc='+hex(cpu.GetRegister(15).RawValue)+' sp='+hex(cpu.GetRegister(13).RawValue)+' lr='+hex(cpu.GetRegister(14).RawValue)+' t='+str(round(time.time()-t0,3)))
+    # find thread structs cluster 0x20002610..0x20002800, dump psp fields at +0x50 and states
+    for base in [0x20002610,0x20002680,0x200026f0,0x20002710,0x200024d0,0x20002560]:
+        try:
+            state=int(bus.ReadDoubleWord(base+12)); psp=int(bus.ReadDoubleWord(base+0x50)); prio=int(bus.ReadDoubleWord(base+0x78)) if False else 0
+            cpu.WarningLog('VIM2 thr '+hex(base)+' word3='+hex(state)+' psp='+hex(psp))
+            if 0x20040000<=psp<0x20050000:
+                vals=[]
+                for off in range(0,0x60,4):
+                    vals.append(hex(int(bus.ReadDoubleWord(psp+off))))
+                cpu.WarningLog('VIM2 frame '+hex(base)+' psp='+hex(psp)+'='+str(vals))
+        except Exception as e:
+            cpu.WarningLog('VIM2 thr err '+hex(base)+' '+repr(e))
+    # idle stack full
+    vals=[]
+    for a in range(0x2004CF20,0x2004D080,4):
+        vals.append(hex(int(bus.ReadDoubleWord(a))))
+    cpu.WarningLog('VIM2 idlestack='+str(vals))
+    # dump kernel current/next
+    for addr in [0x2000651c,0x2000651c+0x8,0x2000651c+0x14]:
+        cpu.WarningLog('VIM2 kern '+hex(addr)+'='+hex(int(bus.ReadDoubleWord(addr))))
+except Exception as e:
+    cpu.WarningLog('VIM2 EXC '+traceback.format_exc())
+"""
+quit

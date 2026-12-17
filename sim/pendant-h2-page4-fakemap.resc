@@ -1,0 +1,282 @@
+:name: pendant-h2-page4-fakemap
+:description: Offline H2 proof: fake flash_map area ID 5 aliases the standard
+:description: image-0 serial upload to loader page 4 [0x10000,0x14000) using the
+:description: real internal flash device object; proves open/status-sector/bounds and
+:description: that flash_area_write/flash_area_erase dispatch through the real flash
+:description: driver with translated offset 0x10000, without touching pages 0..3 or fprotect.
+#
+# Run from repository root:
+#   sim/renode --disable-xwt -P -1 sim/pendant-h2-page4-fakemap.resc
+#
+# LOCAL/OFFLINE ONLY. Stock dump loaded read-only into Renode MappedMemory; no
+# device/USB/flash-dump writes. Platform copy is sim/nrf5340_h2page4.repl.
+#
+# H2 chain (stock loader @ 0x0):
+#   bs_upload 0x3bcc, image 0 -> flash_area_id_from_direct_image 0x768 = area 5
+#     -> flash_area_open 0x2310(5, &fap) uses [0x2000211C] fake table
+#          record id=5 {fa_off=0x10000, fa_size=0x4000, fa_dev=0x104AC}
+#          fa_dev 0x104AC is the real flash-controller@39000 struct device
+#     -> first frame off=0: boot_status_off 0xb5ba -> flash_area_align 0xcf44
+#          -> real api 0x10B58 +12 (get_parameters 0x68E0) -> write_block_size=1
+#          -> status_off = 0x4000 - 0x30 - 0x300*1 = 0x3CD0
+#     -> flash_area_get_sector 0xb3ec(fap, 0x3CD0, &status_sector)
+#          -> 0xd60a/0xd5a8 -> real api 0x10B58 +16 (page_layout 0x68D0)
+#          -> relative sector {offset=0x3000, size=0x1000} (absolute 0x13000..0x13FFF)
+#     -> erase_range / flash_area_erase 0xcf1c -> api+8 (0x6910) with r1=0x10000
+#     -> flash_area_write 0xcef2 -> api+4 (0x6974) with r1=0x10000+off
+# All offsets stay in [0x10000,0x14000) because flash_area wrappers bounds-check
+# against the fake record's fa_off/fa_size; pages 0..3 [0x0,0xFFFF] never targeted.
+# The real driver entry is intercepted BEFORE its mutex/busy-wait code runs; the
+# emulator flash is not mutated by this test.
+#
+# Caveat (from updated PCD/B0N analysis): the SRAM writer that would plant the
+# fake flash_map pointer pre-lock is NOT currently proven; this script proves the
+# fake-map -> page-4 upload target primitive once any pre-lock SRAM write exists.
+
+$stock?=@dumps/flash/app_00000000-00100000.bin
+$ficr?=@dumps/flash/ficr_00ff0000-00ff1000.bin
+$uicr?=@dumps/flash/uicr_00ff8000-00ff9000.bin
+
+using sysbus
+mach create "pendant-h2-page4"
+machine LoadPlatformDescription @sim/nrf5340_h2page4.repl
+logLevel 3 sysbus
+
+sysbus LoadBinary $stock 0x0
+sysbus LoadBinary $ficr 0x00FF0000
+sysbus LoadBinary $uicr 0x00FF8000
+sysbus WriteDoubleWord 0x00FF8000 0x50FA50FA
+sysbus WriteDoubleWord 0x00FF801C 0x50FA50FA
+cpu VectorTableOffset 0x0
+
+python """
+from Antmicro.Renode.Logging.Profiling import MemoryOperation
+cpu = monitor.Machine['sysbus.cpu']
+bus = monitor.Machine.SystemBus
+_WRITE_OPS = (MemoryOperation.MemoryWrite, MemoryOperation.MemoryIOWrite)
+
+FAKE_MAP   = 0x2004C000
+FAP_OUT    = 0x2004C0F0
+SECTOR_OUT = 0x2004C0F8
+DATA_BUF   = 0x2004C0C0
+SENTINEL   = 0x2007FF00
+REAL_INT_DEV = 0x104AC
+REAL_INT_API = 0x10B58
+REAL_INT_STATE_PTR = 0x200022D6
+REAL_PAGE_LAYOUT = 0x2000638C
+
+H2 = {
+    'loader_writes': [], 'spu_writes': [], 'fprotect_hits': 0,
+    'nvmc_config': 0, 'events': [], 'last': {}, 'stops': [],
+}
+H2_SENT = {'hit': False, 'r0': None, 'sp': None, 'lr': None, 'pc': None}
+
+def h2log(msg):
+    cpu.WarningLog('H2 ' + str(msg))
+
+def hx(v):
+    return 'None' if v is None else hex(v)
+
+def _h2_pc(c):
+    try:
+        return int(str(c.PC), 16)
+    except Exception:
+        return -1
+
+def _h2_mem(pc, op, vaddr, paddr, width, value):
+    is_write = (op == _WRITE_OPS[0] or op == _WRITE_OPS[1])
+    if not is_write:
+        return
+    pa = int(paddr)
+    if pa == 0x50039504:
+        H2['nvmc_config'] = int(value) & 0x7
+        return
+    if 0x50003000 <= pa < 0x50003C00:
+        H2['spu_writes'].append((int(pc), pa, int(width), int(value)))
+        return
+    if pa < 0x14000:
+        H2['loader_writes'].append((int(pc), pa, int(width), int(value)))
+
+def _h2_regs(c):
+    return {
+        'r0': int(c.GetRegister(0).RawValue), 'r1': int(c.GetRegister(1).RawValue),
+        'r2': int(c.GetRegister(2).RawValue), 'r3': int(c.GetRegister(3).RawValue),
+        'sp': int(c.GetRegister(13).RawValue), 'lr': int(c.GetRegister(14).RawValue),
+        'pc': _h2_pc(c),
+    }
+
+def _h2_rec_event(c, name):
+    r = _h2_regs(c)
+    H2['events'].append((name, hex(r['pc']), 'sp=' + hex(r['sp']), 'lr=' + hex(r['lr']),
+                         'r0=' + hex(r['r0']), 'r1=' + hex(r['r1']),
+                         'r2=' + hex(r['r2']), 'r3=' + hex(r['r3'])))
+
+WATCH = {
+    0x2310: 'flash_area_open(0x2310)',
+    0xFC34: 'device_is_ready(0xfc34)',
+    0xB5BA: 'boot_status_off(0xb5ba)',
+    0xCF44: 'flash_area_align(0xcf44)',
+    0xB3EC: 'flash_area_get_sector(0xb3ec)',
+    0xCEF2: 'flash_area_write(0xcef2)',
+    0xCF1C: 'flash_area_erase(0xcf1c)',
+    0xD60A: 'flash_get_page_info_helper(0xd60a)',
+    0xD5A8: 'page_layout_builder(0xd5a8)',
+    0x68E0: 'real_get_parameters(0x68e0)',
+    0x68D0: 'real_page_layout(0x68d0)',
+    0x6974: 'real_internal_flash_write(0x6974)',
+    0x6910: 'real_internal_flash_erase(0x6910)',
+    0x7864: 'fprotect_area(0x7864)',
+}
+
+def wr32(addr, val):
+    bus.WriteDoubleWord(addr, int(val) & 0xFFFFFFFF)
+
+def rd32(addr):
+    return int(bus.ReadDoubleWord(addr)) & 0xFFFFFFFF
+
+# Fake area record 0: id=5, fa_off=0x10000, fa_size=0x4000, fa_dev=real int flash dev
+wr32(FAKE_MAP + 0, 0x00000005)
+wr32(FAKE_MAP + 4, 0x00010000)
+wr32(FAKE_MAP + 8, 0x00004000)
+wr32(FAKE_MAP + 12, REAL_INT_DEV)
+# sentinel B .
+wr32(SENTINEL, 0xBF00E7FE)
+# Seed post-init loader RAM state that direct-call jumps skip:
+# - device_state for real internal flash dev at 0x200022d6: {init_res=0, initialized=1}
+#   (also readies RAM flash dev state at 0x200022d4 with the same 0x01000100 word)
+wr32(0x200022D4, 0x01000100)
+# - pages_layout at 0x2000638c populated by stock init 0x68e8: {count=0x100, size=0x1000}
+wr32(REAL_PAGE_LAYOUT + 0, 0x00000100)
+wr32(REAL_PAGE_LAYOUT + 4, 0x00001000)
+for a in (FAP_OUT, SECTOR_OUT, DATA_BUF):
+    wr32(a, 0)
+
+# Hijack global flash_map pointer
+h2log('pre-hijack flash_map_ptr=' + hex(rd32(0x2000211C)) + ' table_count=' + str(rd32(0x109A4)))
+wr32(0x2000211C, FAKE_MAP)
+h2log('post-hijack flash_map_ptr=' + hex(rd32(0x2000211C)) + ' expected=' + hex(FAKE_MAP))
+h2log('fake area5: id=' + str(rd32(FAKE_MAP) & 0xFF) + ' fa_off=' + hex(rd32(FAKE_MAP + 4)) + ' fa_size=' + hex(rd32(FAKE_MAP + 8)) + ' fa_dev=' + hex(rd32(FAKE_MAP + 12)) + ' (real internal flash dev)')
+h2log('real int dev words: name=' + hex(rd32(REAL_INT_DEV + 0)) + ' config=' + hex(rd32(REAL_INT_DEV + 4)) + ' api=' + hex(rd32(REAL_INT_DEV + 8)) + ' state=' + hex(rd32(REAL_INT_DEV + 12)) + ' data=' + hex(rd32(REAL_INT_DEV + 16)))
+h2log('real int api[+0..+16]=' + ' '.join([hex(rd32(REAL_INT_API + 4 * i)) for i in range(5)]))
+h2log('seeded state@0x200022d6 bytes: init_res=' + str(rd32(REAL_INT_STATE_PTR) & 0xFF) + ' initialized_byte=' + str((rd32(REAL_INT_STATE_PTR) >> 8) & 0xFF) + ' seeded layout=' + hex(rd32(REAL_PAGE_LAYOUT)) + '/' + hex(rd32(REAL_PAGE_LAYOUT + 4)))
+h2log('page4-hook-check curve-op-ptrs@0x10850/54/58=' + hex(rd32(0x10850)) + '/' + hex(rd32(0x10854)) + '/' + hex(rd32(0x10858)) + ' (TinyCrypt struct in page4; unchanged by this test)')
+
+cpu.SetHookAtMemoryAccess(_h2_mem)
+h2log('watch installed: memory SPU/loader/NVMC + bounded step trace')
+
+def h2_run(tag, max_steps=5000, stop_pc=None):
+    H2_SENT['hit'] = False
+    H2_SENT['r0'] = None
+    H2_SENT['sp'] = None
+    H2_SENT['lr'] = None
+    H2_SENT['pc'] = None
+    n = 0
+    pc = -1
+    last_pc = -1
+    reason = 'max-steps'
+    while n < max_steps:
+        pc = _h2_pc(cpu)
+        if pc == SENTINEL:
+            H2_SENT['hit'] = True
+            H2_SENT['r0'] = int(cpu.GetRegister(0).RawValue)
+            H2_SENT['sp'] = int(cpu.GetRegister(13).RawValue)
+            H2_SENT['lr'] = int(cpu.GetRegister(14).RawValue)
+            H2_SENT['pc'] = pc
+            reason = 'sentinel'
+            break
+        if stop_pc is not None and pc == stop_pc:
+            H2['last'] = _h2_regs(cpu)
+            reason = 'stop-pc=' + hex(stop_pc)
+            break
+        if pc != last_pc:
+            if pc in WATCH:
+                _h2_rec_event(cpu, WATCH[pc])
+                if pc == 0x7864:
+                    H2['fprotect_hits'] += 1
+        last_pc = pc
+        cpu.Step(1)
+        n += 1
+    r = _h2_regs(cpu)
+    H2['stops'].append((tag, reason, n))
+    h2log(tag + ' stop=' + reason + ' steps=' + str(n) + ' pc=' + hex(r['pc']) + ' r0=' + hex(r['r0']) + ' r1=' + hex(r['r1']) + ' r2=' + hex(r['r2']) + ' r3=' + hex(r['r3']) + ' sp=' + hex(r['sp']) + ' lr=' + hex(r['lr']))
+    return n
+"""
+
+# T1: flash_area_open(5, &fap) with fake map + real device state
+cpu SetRegister 13 0x2004F860
+cpu SetRegister 14 0x2007FF01
+cpu SetRegister 0 0x5
+cpu SetRegister 1 0x2004C0F0
+cpu PC 0x2311
+python """
+h2_run('T1-open5')
+h2log('T1 result open_r0=' + hx(H2_SENT['r0']) + ' fap_out=' + hex(rd32(FAP_OUT)) + ' expected_fap=' + hex(FAKE_MAP))
+"""
+
+# T2: boot_status_off(fap) first-frame trailer offset (align via real get_parameters)
+cpu SetRegister 13 0x2004F860
+cpu SetRegister 14 0x2007FF01
+cpu SetRegister 0 0x2004C000
+cpu PC 0xB5BB
+python """
+h2_run('T2-boot_status_off')
+status_off = H2_SENT['r0']
+h2log('T2 result status_off=' + hx(status_off) + ' expected_0x3cd0=' + str(status_off == 0x3CD0) + ' in_area_bounds=' + str(status_off is not None and 0 <= status_off < 0x4000))
+"""
+
+# T3: flash_area_get_sector(fap, status_off, &sector_out)
+cpu SetRegister 13 0x2004F860
+cpu SetRegister 14 0x2007FF01
+cpu SetRegister 0 0x2004C000
+cpu SetRegister 1 0x3CD0
+cpu SetRegister 2 0x2004C0F8
+cpu PC 0xB3ED
+python """
+h2_run('T3-flash_area_get_sector')
+h2log('T3 result r0=' + hx(H2_SENT['r0']) + ' sector_rel_off=' + hex(rd32(SECTOR_OUT)) + ' sector_size=' + hex(rd32(SECTOR_OUT + 4)) + ' expected_rel_off=0x3000 size=0x1000 abs_range=' + hex(0x10000 + rd32(SECTOR_OUT)) + '..' + hex(0x10000 + rd32(SECTOR_OUT) + rd32(SECTOR_OUT + 4)))
+"""
+
+# T4: flash_area_write(fap, off=0, src, len=4) -> intercept real internal flash write entry 0x6974
+cpu SetRegister 13 0x2004F860
+cpu SetRegister 14 0x2007FF01
+cpu SetRegister 0 0x2004C000
+cpu SetRegister 1 0x0
+cpu SetRegister 2 0x2004C0C0
+cpu SetRegister 3 0x4
+cpu PC 0xCEF3
+python """
+h2_run('T4-flash_area_write', stop_pc=0x6974)
+L = H2['last']
+H2['T4'] = dict(L)
+h2log('T4 intercept real-write r0=' + hx(L.get('r0')) + ' translated_off_r1=' + hx(L.get('r1')) + ' expected_0x10000=' + str(L.get('r1') == 0x10000) + ' src_r2=' + hx(L.get('r2')) + ' len_r3=' + hx(L.get('r3')))
+"""
+
+# T5: flash_area_erase(fap, off=0, len=0x4000) -> intercept real internal flash erase entry 0x6910
+cpu SetRegister 13 0x2004F860
+cpu SetRegister 14 0x2007FF01
+cpu SetRegister 0 0x2004C000
+cpu SetRegister 1 0x0
+cpu SetRegister 2 0x4000
+cpu PC 0xCF1D
+python """
+h2_run('T5-flash_area_erase', stop_pc=0x6910)
+L = H2['last']
+H2['T5'] = dict(L)
+h2log('T5 intercept real-erase r0=' + hx(L.get('r0')) + ' translated_off_r1=' + hx(L.get('r1')) + ' expected_0x10000=' + str(L.get('r1') == 0x10000) + ' len_r2=' + hx(L.get('r2')) + ' expected_0x4000=' + str(L.get('r2') == 0x4000))
+"""
+
+python """
+for ev in H2['events']:
+    h2log('trace ' + ' '.join([str(x) for x in ev]))
+h2log('lock-status fprotect_hits=' + str(H2['fprotect_hits']) + ' spu_writes=' + str(len(H2['spu_writes'])) + ' loader_writes=' + str(len(H2['loader_writes'])) + ' nvmc_config=' + hex(H2['nvmc_config']))
+h2log('page4-context before-exit curve-ops=' + hex(rd32(0x10850)) + '/' + hex(rd32(0x10854)) + '/' + hex(rd32(0x10858)))
+t4 = H2.get('T4', {})
+t5 = H2.get('T5', {})
+ok = (rd32(FAP_OUT) == FAKE_MAP and
+      rd32(SECTOR_OUT) == 0x3000 and rd32(SECTOR_OUT + 4) == 0x1000 and
+      t4.get('r1') == 0x10000 and t4.get('r3') == 4 and
+      t5.get('r1') == 0x10000 and t5.get('r2') == 0x4000 and
+      len(H2['loader_writes']) == 0 and len(H2['spu_writes']) == 0 and H2['fprotect_hits'] == 0)
+h2log('H2-PAGE4-FAKEMAP-RESULT=' + ('PASS' if ok else 'FAIL'))
+"""
+quit

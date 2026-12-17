@@ -1,0 +1,44 @@
+$stock?=@/Users/zeus/hub/pendant/dumps/flash/app_00000000-00100000.bin
+$ficr?=@/Users/zeus/hub/pendant/dumps/flash/ficr_00ff0000-00ff1000.bin
+$uicr?=@/Users/zeus/hub/pendant/dumps/flash/uicr_00ff8000-00ff9000.bin
+using sysbus
+mach create "vimsp"
+machine LoadPlatformDescription @/Users/zeus/hub/pendant/sim/nrf5340_prelock_harness.repl
+logLevel 2 sysbus
+sysbus LoadBinary $stock 0x0
+sysbus LoadBinary $ficr 0x00FF0000
+sysbus LoadBinary $uicr 0x00FF8000
+sysbus WriteDoubleWord 0x00FF8000 0x50FA50FA
+sysbus WriteDoubleWord 0x00FF801C 0x50FA50FA
+# patch x_wrapper after its push at 0x9ca0: branch directly to bl 0x578 at 0x9cb8
+sysbus WriteDoubleWord 0x9ca0 0x0000e00a
+cpu VectorTableOffset 0x0
+python """
+import time,traceback
+cpu=monitor.Machine['sysbus.cpu']
+try:
+    t0=time.time()
+    cpu.Step(1100000)
+    cpu.WarningLog('VIMSP pre1.1M pc='+hex(cpu.GetRegister(15).RawValue)+' sp='+hex(cpu.GetRegister(13).RawValue)+' t='+str(round(time.time()-t0,2)))
+    hit=False; seen=[]
+    for i in range(10000):
+        cpu.Step(20)
+        pc=cpu.GetRegister(15).RawValue; sp=cpu.GetRegister(13).RawValue
+        if 0x578<=pc<0x590 or pc==0x578 or (0x578<=pc<0x700):
+            seen.append((hex(pc),hex(sp)))
+            if len(seen)>=8: break
+        if pc==0x4aa8:
+            cpu.WarningLog('VIMSP idle again at i='+str(i)); break
+    cpu.WarningLog('VIMSP seen='+str(seen))
+    # if main seen capture exact after prologue sp via continuing until 0x57c
+    if seen:
+        for j in range(2000):
+            cpu.Step(5)
+            pc=cpu.GetRegister(15).RawValue; sp=cpu.GetRegister(13).RawValue
+            if pc in (0x578,0x57c,0x580,0x5c8,0x5d4,0x660,0x664,0x666):
+                cpu.WarningLog('VIMSP pc='+hex(pc)+' sp='+hex(sp)+' lr='+hex(cpu.GetRegister(14).RawValue))
+            if pc==0x666 or pc==0x664: break
+except Exception as e:
+    cpu.WarningLog('VIMSP EXC '+traceback.format_exc())
+"""
+quit
