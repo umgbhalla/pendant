@@ -1,5 +1,5 @@
 refs/
-dumps/*.bin
+dumps/
 .venv/
 __pycache__/
 *.pyc
