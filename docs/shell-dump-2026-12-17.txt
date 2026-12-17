@@ -1,0 +1,242 @@
+=== battery -h
+battery -h
+battery - Battery commands
+Subcommands:
+  info          : Output battery info
+  force - temp  : Force battery temperature (value in Celsius or 'clear' to
+remove override)
+uart:~$ 
+=== button -h
+button -h
+button - Button commands
+Subcommands:
+  push  : Simulate a button push
+button push [short|long|double-short]
+uart:~$ 
+=== config -h
+config -h
+config - Pendant config settings
+Subcommands:
+  get    : <field>: Print a config value
+  set    : <field> <value>: Set a config value
+  list   : Print all config values
+  reset  : Reset all config values to defaults
+uart:~$ 
+=== crypto -h
+crypto -h
+crypto - Crypto commands
+Subcommands:
+  gen_keys  : <server pub key> Generate device keys
+  get_keys  : Output device keys
+  test      : Test encrypt
+uart:~$ 
+=== date -h
+date -h
+date - Date commands
+Subcommands:
+  set  : [Y-m-d] <H:M:S>
+  get  : [none]
+uart:~$ 
+=== dev -h
+dev -h
+dev - Dev commands
+Subcommands:
+  reset          : Reset the pendant
+  ver            : Print firmware version
+  shipping_mode  : Set device on shipping mode
+  unpair         : Unpair bluetooth
+  get_bt_name    : Get bluetooth name
+  set_bt_name    : Set bluetooth name
+uart:~$ 
+=== device -h
+device -h
+device - Device commands
+Subcommands:
+  list  : List configured devices
+uart:~$ 
+=== flash -h
+flash -h
+flash - Flash commands
+Subcommands:
+  block           : Direct block commands
+  page            : Direct page commands
+  erase           : ERASE ALL FLASH
+  erase_skip_bad  : ERASE FLASH INCLUDING BAD BLOCKS AND SHOW ERRORS
+  set_active_cs   : <chip_id 0-3>: Set active chip
+  bad_blocks      : Scan for bad blocks
+  status          : Reads All Chips ID Status
+uart:~$ 
+=== ftl -h
+ftl -h
+ftl - FTL commands
+Subcommands:
+  test                : test commands
+  get_size            : Get ftl size values
+  read_sector         : <sector>
+  write_sector        : <sector> <value> <count>
+  write_multi_sector  : <start_sector> <end_secotr> <value>
+  erase_sector        : <sector>
+  status              : Get FTL Status Struct
+  write_cp            : Write Checkpoint
+  get_meta            : gets meta data give a page value
+  get_page            : Give sector value and get the physical page
+  clear               : CLEAR AND REINITIALIZE ALL FTL FLASH
+uart:~$ 
+=== imu -h
+imu -h
+imu - IMU commands
+Subcommands:
+  enable   : Enable IMU
+  disable  : Disable IMU
+  read     : Print IMU reading
+uart:~$ 
+=== mcuboot -h
+mcuboot -h
+mcuboot - MCUboot commands
+Subcommands:
+  confirm          : confirm
+  erase            : erase <area_id>
+  request_upgrade  : request_upgrade [permanent]
+uart:~$ 
+=== mcuboot_info -h
+mcuboot_info -h
+mcuboot_info - Bootloader slot commands
+Subcommands:
+  erase_secondary_app_slot  : Erase the secondary app slot
+  erase_secondary_net_slot  : Erase the secondary net slot
+  stored_images_info        : Print MCUboot information
+uart:~$ 
+=== settings -h
+settings -h
+settings - Settings shell commands
+Subcommands:
+  list    : List all settings in a subtree (omit to list all)
+Usage: settings list [subtree]
+  read    : Read a specific setting
+Usage: settings read [type] <name>
+type: string or hex (default: hex)
+  write   : Write to a specific setting
+Usage: settings write [type] <name> <value>
+type: string or hex (default: hex)
+  delete  : Delete a specific setting
+Usage: settings delete <name>
+uart:~$ 
+=== storage -h
+storage -h
+storage - Storage commands
+Subcommands:
+  status       : Output storage status
+  erase        : <buffer_index> Erase buffer
+  clear        : Clear capture storage
+  state        : Output the storage state
+  full - wipe  : Recreate flash partitions (settings not preserved)
+uart:~$ 
+=== time -h
+time -h
+time - Time commands
+Subcommands:
+  absolute     : Get absolute time
+  uptime       : Get uptime
+  synced       : Check if clock is synced
+  consistency  : Check consistency of clocks
+uart:~$ 
+=== mcuboot
+mcuboot
+swap type: none
+confirmed: 0
+
+primary area (5):
+  version: 1.1.5+0
+  image size: 522924
+  magic: good
+  swap type: none
+  copy done: unset
+  image ok: unset
+
+failed to read secondary area (3) header: -5
+uart:~$ [00:00:01.490,234] <inf> bt_hci_core: HCI: version 5.4 (0x0d) revision 0x218f, manufacturer 0x0059
+uart:~$ [00:00:01.490,264] <inf> bt_hci_core: LMP: version 5.4 (0x0d) subver 0x218f
+uart:~$ [00:00:01.494,354] <inf> bluetooth: Device is bluetooth paired
+uart:~$ [00:00:01.494,384] <inf> bluetooth: Bluetooth initialized
+uart:~$ [00:00:01.494,384] <inf> bt_data_comm: Starting Bluetooth data comms
+uart:~$ [00:00:01.494,750] <inf> main: Init usb:0, led:0, watchdog:0, button:0, poll:0, storage:0, pendant_settings:0, device_state:0, battery:0, imu:0, crypto:0, wifi:0, comm:0, bluetooth:0
+uart:~$ [00:00:01.494,750] <inf> main: Initialization successful
+uart:~$ [00:00:01.494,781] <inf> device_h: Check factory reset conditions: reset cause is side button hold: 0, factory reset in progress: 0
+uart:~$ [00:00:01.494,842] <inf> time_util: Recovered time from device state: 1793704132
+uart:~$ [00:00:01.494,903] <inf> scheduler_ble: Scheduling battery metrics update for event USB_CONNECTED
+uart:~$ [00:00:01.494,934] <inf> scheduler_ble: Setting charge LED (AMBER)
+uart:~$ [00:00:01.498,352] <inf> bluetooth: Advertising successfully started
+uart:~$ [00:00:01.498,382] <inf> scheduler_ble: Setting charge LED (AMBER)
+uart:~$ [00:11:06.714,141] <inf> scheduler_ble: Setting charge LED (AMBER)
+uart:~$ [00:15:58.956,237] <inf> scheduler_ble: Scheduling battery metrics update for event USB_DISCONNECTED
+uart:~$ [17:19:23.507,995] <inf> scheduler_ble: Scheduling battery metrics update for event USB_CONNECTED
+uart:~$ [17:19:23.508,056] <inf> scheduler_ble: Setting charge LED (AMBER)
+uart:~$ [17:22:53.634,124] <inf> mcuboot_util: Image index: 0, Swap type: none
+uart:~$ uart:~$ 
+=== mcuboot_info
+mcuboot_info
+mcuboot_info - Bootloader slot commands
+Subcommands:
+  erase_secondary_app_slot  : Erase the secondary app slot
+  erase_secondary_net_slot  : Erase the secondary net slot
+  stored_images_info        : Print MCUboot information
+uart:~$ 
+=== battery
+battery
+battery - Battery commands
+Subcommands:
+  info          : Output battery info
+  force - temp  : Force battery temperature (value in Celsius or 'clear' to
+remove override)
+uart:~$ 
+=== config
+config
+config - Pendant config settings
+Subcommands:
+  get    : <field>: Print a config value
+  set    : <field> <value>: Set a config value
+  list   : Print all config values
+  reset  : Reset all config values to defaults
+uart:~$ 
+=== settings list
+settings list
+its/0000000000000101
+bt/name
+bt/hash
+bt/keys/fcb2143ce3a90
+bt/sc/fcb2143ce3a90
+bt/ccc/fcb2143ce3a90
+uart:~$ 
+=== storage
+storage
+storage - Storage commands
+Subcommands:
+  status       : Output storage status
+  erase        : <buffer_index> Erase buffer
+  clear        : Clear capture storage
+  state        : Output the storage state
+  full - wipe  : Recreate flash partitions (settings not preserved)
+uart:~$ 
+=== kernel uptime
+kernel uptime
+Uptime: 62585733 ms
+uart:~$ 
+=== kernel stacks
+kernel stacks
+0x20005ac0                                  (real size 1024):	unused  680	usage  344 / 1024 (33 %)
+0x20007b78 BT RX                            (real size 2200):	unused 1996	usage  204 / 2200 ( 9 %)
+0x20007a70 BT TX                            (real size 1024):	unused  784	usage  240 / 1024 (23 %)
+0x20003ac8 storage_thread_handle            (real size 4096):	unused 3116	usage  980 / 4096 (23 %)
+0x200039c0 poll_thread_handle               (real size 2048):	unused  652	usage 1396 / 2048 (68 %)
+0x200056c8 ble_write_thread_id              (real size 8192):	unused 6220	usage 1972 / 8192 (24 %)
+0x20003870 audio_thread_handle              (real size 20480):	unused 20004	usage  476 / 20480 ( 2 %)
+0x200078c0 mcumgr smp                       (real size 4608):	unused 4404	usage  204 / 4608 ( 4 %)
+0x20008120 usbd_workq                       (real size 1024):	unused   28	usage  996 / 1024 (97 %)
+0x200084d0 sysworkq                         (real size 4096):	unused 3892	usage  204 / 4096 ( 4 %)
+0x200065f0 usbworkq                         (real size 1024):	unused  764	usage  260 / 1024 (25 %)
+0x20006718 shell_uart                       (real size 8192):	unused 6828	usage 1364 / 8192 (16 %)
+0x20005bf8 logging                          (real size 2048):	unused  908	usage 1140 / 2048 (55 %)
+0x20008278 idle                             (real size  320):	unused  268	usage   52 /  320 (16 %)
+0x20008380 main                             (real size 8192):	unused 6300	usage 1892 / 8192 (23 %)
+0x200330a0 IRQ 00                           (real size 2048):	unused  836	usage 1212 / 2048 (59 %)
+uart:~$ 
