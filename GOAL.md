@@ -14,9 +14,9 @@ Win state, in order:
 2. **Own the loader / trust root** — **ACHIEVED 2026-12-18**: stock MCUboot at
    `0x0–0x13FFF` replaced over USB by our loader (`build/custom-fw`, our ECDSA key)
    which validates and boots our signed app at `0x14000`.
-3. **Own the rest of the device** — IN PROGRESS: app-side retention recovery trigger
-   done (2026-12-18); next our net-core image / recovery policy, then nRF7002 Wi-Fi
-   and local audio.
+3. **Own the rest of the device** — IN PROGRESS (2026-12-18): app-side retention
+   recovery trigger AND own net-core image + app/net-core IPC/recovery policy are
+   done and hardware-verified; NEXT: nRF7002 Wi-Fi and local audio.
 
 The software-only pre-lock bridge was **zcbor recursion → idle exception-frame
 hijack → SRAM shellcode → NVMC loader rewrite**, proven in Renode/Unicorn and then
@@ -299,21 +299,31 @@ executed on the device over serial recovery. See
 
 - **Loader:** our 53,672 B custom MCUboot at `0x0–0x13FFF` (sha256
   `fee2b4dc…d010`, our fresh local EC-P256 key). Stock loader replaced on-device.
-- **App:** our 93,847 B signed app at `0x14000` (sha256
-  `572d2513…f7e4`, CRC32 `0xba2c32d2`), USB CDC shell, VID:PID `2FE3:0111`,
+- **App:** our 115,970 B signed app at `0x14000` (sha256
+  `e3d93d93…d07d`, CRC32 `0x078a9e32`), USB CDC shell, VID:PID `2FE3:0111`,
   product `Pendant Own App`, manufacturer `Pendant Local`. On
   `/dev/cu.usbmodem1101` (serial `CEEC651DF709FDA6`), boot banner
-  `PENDANT_OWN_APP boot: usb_enable=0` / `alive at 1 ms`, `uart:~$` shell answers
-  (`help`: date/device/devmem/kernel/shell/recovery/...). Shell `recovery` command
-  sets retention boot-mode and enters our loader recovery `2FE3:0110`
-  (`docs/evidence/device-recovery-trigger-2026-12-18.md`).
+  `PENDANT_OWN_APP boot: usb_enable=0`, `uart:~$` shell answers (`help`:
+  date/device/devmem/kernel/shell/recovery/netstatus/netupdate/...). Shell
+  `recovery` command enters our loader recovery `2FE3:0110`
+  (`docs/evidence/device-recovery-trigger-2026-12-18.md`); app startup reserves
+  SRAM `0x20000000..0x20001FFF` for PCD, configures SPU EXTDOMAIN Secure / PCD
+  RAM RWX, releases net-core FORCEOFF, waits for `NET1` heartbeat and reflashes the
+  embedded net image via PCD if missing.
+- **Net core:** our own 20,844 B net-core Zephyr app at `0x01008800` plus own-key
+  validation block = 21,020 B (`build/custom-net/signed_by_b0_net.bin`), flashed
+  via stock B0N PCD from app shell `netupdate` (`pcd DONE`, 21,020 B staged);
+  writes shared-SRAM IPC magic `NET1` (`0x4e455431`) at `0x20070000` and increments
+  counter at `0x20070004`; verified after `kernel reboot` (app boot restarts net
+  core and heartbeat resumes). Evidence:
+  `docs/evidence/device-net-core-owned-2026-12-18.md`.
 - **Persistence proof:** reset immediately after loader install re-enumerated as
   `Pendant Own App` with no host-side staging; stock `2FE3:0100` recovery is gone.
-- **Stage artifacts:** `build/exploit-payload/composite.bin` 147,880 B (sha256
-  `cbe210af…fce4`), `build/exploit-final-sim/frame1.bin` 751 B (sha256
-  `4360b863…9993`), `frame2.bin` 12 B. Full transcript/evidence:
-  `docs/evidence/device-owned-2026-12-18.md`. Earlier recovery state:
-  `docs/evidence/device-recovery-state-2026-12-18.md`.
+- **Stage artifacts:** `build/exploit-payload/composite.bin` 172,456 B (sha256
+  `32e83e1c…bb4e`), staged loader at area-5 offset `0x1d000` (flash `0x31000`).
+  Full transcript/evidence: `docs/evidence/device-owned-2026-12-18.md`,
+  `docs/evidence/device-recovery-trigger-2026-12-18.md`,
+  `docs/evidence/device-net-core-owned-2026-12-18.md`.
 
 ## Completed offline/deep tasks (evidence kept in docs)
 
@@ -337,9 +347,12 @@ executed on the device over serial recovery. See
 
 ## Highest-value next moves (phase 2 — own the rest)
 
-- **Net core / recovery policy:** build and flash our app-core-compatible net-core
-  image / IPC setup; replace vendor B0N/PCD assumptions with our own recovery and
-  update policy. Keep local-only and no probe.
+- **Net core / recovery policy — DONE (2026-12-18):** built our own net-core app
+  with `fw_info` + own-key validation block, validated with stock B0N emulator,
+  added app PCD updater (`netupdate`) + IPC `netstatus` + startup recovery
+  (`net_core_init`), flashed over USB via stock B0N PCD, and verified `NET1`
+  heartbeat/count across app `kernel reboot`. Evidence:
+  `docs/evidence/device-net-core-owned-2026-12-18.md`.
 - **App feature surface:** extend our USB-shell app toward local storage/audio/
   config/transport; use the reconstructed vendor source map
   (`docs/vendor-app-source-recovery.md`, `docs/ble-protocol.md`,
@@ -360,7 +373,9 @@ executed on the device over serial recovery. See
 ## Working files
 
 - Tracker: `GOAL.md` (this file)
-- Ownership evidence: `docs/evidence/device-owned-2026-12-18.md`
+- Ownership evidence: `docs/evidence/device-owned-2026-12-18.md`,
+  `docs/evidence/device-recovery-trigger-2026-12-18.md`,
+  `docs/evidence/device-net-core-owned-2026-12-18.md`
 - Exploit: `docs/zcbor-idle-hijack-exploit.md`, `docs/prelock-exploit-payload-plan.md`,
   `build/exploit-final-sim/`, `build/zcbor-exploit/`, `build/exploit-payload/`
 - Adversarial verification: `docs/adversarial-verify-idle-frame-exploit-2026-12-18.md`
