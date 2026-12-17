@@ -20,9 +20,8 @@ NVMC = {APP: 0x50039000, NET: 0x41080000}
 READY, READYNEXT, CONFIG = 0x400, 0x408, 0x504
 NET_PROVISION = 0x01008580
 NET_APP = 0x01008800
-APP_SLOT = 0x14000
-APP_NVS = 0xF7000
-APP_NVS_END = 0xFF000
+# Primary base -> (NVS start / primary limit, NVS end).
+APP_LAYOUTS = {0x14000: (0xF7000, 0xFF000), 0x20000: (0xF8000, 0x100000)}
 ERASED_WORD = b"\xff" * 4
 
 
@@ -65,14 +64,10 @@ def check_vectors(data: bytes, code_start: int, code_end: int, ram_base: int, ra
         raise ValueError(f"vector table at 0x{code_start:x} has invalid SP or Thumb reset PC")
 
 
-def check_app(loader: Image, app: Image, binary: bytes, key) -> None:
-    if not binary or [(APP_SLOT, APP_SLOT + len(binary))] != app.hex.segments():
-        raise ValueError("signed APP HEX is not a contiguous copy of the signed BIN")
-    if app.bytes_at(APP_SLOT, APP_SLOT + len(binary)) != binary:
-        raise ValueError("signed APP HEX and BIN differ")
+def signed_payload(binary: bytes, key) -> bytes:
     magic, load, header, protected, payload, flags = struct.unpack_from("<IIHHII", binary)
     if magic != 0x96F3B83D or load or flags or header != 0x200 or payload < 8:
-        raise ValueError("invalid signed MCUboot APP header for 0x14000")
+        raise ValueError("invalid signed MCUboot APP header")
     tlv_start = header + payload + protected
     if tlv_start + 4 > len(binary):
         raise ValueError("signed APP is truncated before the TLV area")
@@ -95,11 +90,24 @@ def check_app(loader: Image, app: Image, binary: bytes, key) -> None:
         raise ValueError("APP TLV key or image hash mismatch")
     if 0x22 not in records:
         raise ValueError("missing APP ECDSA signature TLV")
-    verify_signature(key, records[0x22], binary[:tlv_start], app.name)
+    verify_signature(key, records[0x22], binary[:tlv_start], "signed APP")
+    return binary[:tlv_start]
+
+
+def check_app(loader: Image, app: Image, binary: bytes, key) -> None:
+    slot = app.hex.minaddr()
+    end = app.hex.maxaddr() + 1
+    if app.hex.segments() != [(slot, end)]:
+        raise ValueError("signed APP HEX must contain one contiguous image")
+    payload = signed_payload(app.bytes_at(slot, end), key)
+    if payload != signed_payload(binary, key):
+        raise ValueError("signed APP HEX and BIN carry different payloads")
+    der = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
     if der not in loader.bytes_at(0, loader.hex.maxaddr() + 1):
         raise ValueError("MCUboot image does not embed the expected APP public key")
     check_vectors(loader.bytes_at(0, 8), 0, loader.hex.maxaddr() + 1, 0x20000000, 0x80000)
-    check_vectors(binary[header:header + 8], APP_SLOT + header, APP_SLOT + header + payload,
+    image_size, = struct.unpack_from("<I", payload, 12)
+    check_vectors(payload[0x200:0x208], slot + 0x200, slot + 0x200 + image_size,
                   0x20000000, 0x80000)
 
 
@@ -139,9 +147,12 @@ def image_set(build: Path, app_key_path: Path, net_key_path: Path) -> list[Image
     boot = read_image(build / "b0n_provision_merged.hex", "B0N + provision", NET, 0x01000000, NET_APP)
     radio = read_image(build / "signed_by_b0_hci_ipc.hex", "signed HCI", NET, NET_APP, 0x01040000)
     unsigned = read_image(build / "hci_ipc/zephyr/zephyr.hex", "unsigned HCI", NET, NET_APP, 0x01040000)
-    loader = read_image(build / "mcuboot/zephyr/zephyr.hex", "MCUboot", APP, 0, APP_SLOT)
     app_dir = build / "usb_firmware/zephyr"
-    app = read_image(app_dir / "zephyr.signed.hex", "signed APP", APP, APP_SLOT, APP_NVS)
+    app = Image("signed APP", APP, IntelHex(str(app_dir / "zephyr.signed.hex")))
+    slot = app.hex.minaddr()
+    if slot not in APP_LAYOUTS or app.hex.maxaddr() >= APP_LAYOUTS[slot][0]:
+        raise ValueError("signed APP is out of bounds for the known stock-offset and RePendant layouts")
+    loader = read_image(build / "mcuboot/zephyr/zephyr.hex", "MCUboot", APP, 0, slot)
     check_net(boot, radio, unsigned, net_key)
     check_app(loader, app, (app_dir / "zephyr.signed.bin").read_bytes(), app_key)
     return [boot, radio, loader, app]
@@ -151,7 +162,8 @@ def build_plan(images: list[Image], snapshot: dict[str, bytes]):
     expected = snapshot.copy()
     flash = {ap: bytearray(snapshot[region.name]) for ap, region in FLASH_REGIONS.items()}
     plan = []
-    if flash[APP][APP_NVS:APP_NVS_END] != b"\xff" * (APP_NVS_END - APP_NVS):
+    nvs_start, nvs_end = APP_LAYOUTS[images[-1].hex.minaddr()]
+    if flash[APP][nvs_start:nvs_end] != b"\xff" * (nvs_end - nvs_start):
         raise ValueError("reserved APP NVS is populated in this snapshot")
     for image in images:
         base = FLASH_REGIONS[image.ap].address
@@ -201,8 +213,10 @@ def program_words(core, ap: int, words: list[tuple[int, int]]) -> None:
         wait_until(lambda: core.read32(nvmc + READY) & 1, f"AP{ap} NVMC did not finish")
     finally:
         # Never enter an erase mode or retry a word whose write status is uncertain.
-        wait_until(lambda: core.read32(nvmc + READY) & 1, f"AP{ap} NVMC remains busy")
-        core.write32(nvmc + CONFIG, 0)
+        try:
+            wait_until(lambda: core.read32(nvmc + READY) & 1, f"AP{ap} NVMC remains busy")
+        finally:
+            core.write32(nvmc + CONFIG, 0)
         if core.read32(nvmc + CONFIG) & 7:
             raise IOError(f"AP{ap} NVMC did not return to read-only mode")
     for address, word in words:
@@ -234,17 +248,20 @@ def apply_plan(probe: str, snapshot: dict[str, bytes], plan, expected: dict[str,
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--snapshot", required=True, type=Path)
+    parser.add_argument("--snapshot", type=Path, help="verified preimage for the erase-free plan")
     parser.add_argument("--build", required=True, type=Path)
     parser.add_argument("--app-pubkey", required=True, type=Path)
     parser.add_argument("--net-pubkey", required=True, type=Path)
     parser.add_argument("--probe", help="exact CMSIS-DAP serial for --apply")
     parser.add_argument("--apply", action="store_true", help="write after offline and live checks")
     args = parser.parse_args()
-    if args.apply and not args.probe:
-        parser.error("--apply requires --probe")
-    snapshot = load_snapshot(args.snapshot)
+    if args.apply and (not args.probe or not args.snapshot):
+        parser.error("--apply requires --probe and --snapshot")
     images = image_set(args.build, args.app_pubkey, args.net_pubkey)
+    if not args.snapshot:
+        print(f"Verified four image domains. APP slot 0x{images[-1].hex.minaddr():x}. No probe opened.")
+        return 0
+    snapshot = load_snapshot(args.snapshot)
     plan, expected = build_plan(images, snapshot)
     for image, words in plan:
         print(f"AP{image.ap} {image.name}: {len(words)} eligible words")

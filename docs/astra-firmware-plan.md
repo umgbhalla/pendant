@@ -1,6 +1,6 @@
 # Pendant 1.1.5 BLE parity and own-firmware plan
 
-Static analysis of the archive on 2026-12-17. The device state comes from [our unit's saved readback](our-unit-state.md). This is the own-key build and partition companion to `docs/flashing-runbook.md`, which is being written separately. The build and SWD steps have not been run on the desk unit.
+Static analysis of the archive on 2026-12-17. The device state comes from [our unit's saved readback](our-unit-state.md). This is the own-key build and partition companion to the [flashing runbook](flashing-runbook.md). The build and SWD steps have not been run on the desk unit.
 
 ## 1. Stock 1.1.5 BLE
 
@@ -101,7 +101,7 @@ RePendant ships an internal slot at `0x20000` and keeps a 32 KiB settings partit
 SDK="$HOME/ncs/v3.4.0"
 export ZEPHYR_BASE="$SDK/zephyr"
 CFW=/absolute/path/to/private/RePendant-copy
-BUILD=/absolute/path/to/empty/pendant115-build
+BUILD="$CFW/build/stock-offset"
 KEYS="$HOME/.local/share/pendant-own-keys"
 IMGTOOL="$SDK/bootloader/mcuboot/scripts/imgtool.py"
 umask 077
@@ -116,8 +116,8 @@ west build -b open_pendant/nrf5340/cpuapp --sysbuild \
   -DOPENPENDANT_RECORDING_PROFILE=OFF \
   -DOPENPENDANT_NATIVE_STORAGE=OFF \
   -DOPENPENDANT_LONG_CONTROL=OFF \
-  "-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=$APP_KEY" \
-  "-DSB_CONFIG_SECURE_BOOT_SIGNING_KEY_FILE=$NET_KEY"
+  "-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"$APP_KEY\"" \
+  "-DSB_CONFIG_SECURE_BOOT_SIGNING_KEY_FILE=\"$NET_KEY\""
 ```
 
 4. Check the generated app and loader `zephyr.dts`, `.config`, ELF/map and address-bearing HEX. Check that both APP domains use the intended partition, signature type and UICR-based protection settings. Check that `NRF_*APPROTECT_LOCK` and `PCD_LOCK_NETCORE_DEBUG` are disabled wherever applicable. Verify the app with the public key and check the signed binary header and Thumb reset vector. Archive the output hashes, frozen west manifest and config with the private backup.
@@ -134,9 +134,9 @@ python "$IMGTOOL" verify -k "$KEYS/app-p256.pub.pem" \
 | `b0n_provision_merged.hex` | `[0x01000000,0x01008800)`. Check B0N below `0x01008580` and its own key provision record in `[0x01008580,0x01008800)`. |
 | `signed_by_b0_hci_ipc.hex` | `[0x01008800,0x01040000)`. Verify the B0N validation record and provisioning key against the owner network key using the NCS signing format. |
 | `mcuboot/zephyr/zephyr.hex` | `[0,0x14000)`. Verify the embedded verification key against the owner app key. |
-| `usb_firmware/zephyr/zephyr.signed.hex` | `[0x14000,0xF7000)`. Compare the HEX bytes to the verified signed BIN at `0x14000`. |
+| `usb_firmware/zephyr/zephyr.signed.hex` | `[0x14000,0xF7000)`. Verify both signatures and compare the signed payloads. Sysbuild signs the HEX and BIN independently. |
 
-Use `intelhex.IntelHex(...).segments()` to check every data range and reject overlap or any UICR, NVS, or other out-of-range record. Keep the raw NET HEX separate from `signed_by_mcuboot_and_b0_hci_ipc.bin`, the optional recovery transport wrapper. The stock HCI controller uses an older stack. Keep stock B0N, provision and HCI together if qualifying an app-only experiment. For the matched build above, install the complete own set. [MCUboot image tool](https://docs.mcuboot.com/imgtool.html)
+Use `tools/swd/flash.py` for offline image and range verification. Keep the raw NET HEX separate from `signed_by_mcuboot_and_b0_hci_ipc.bin`, the optional recovery transport wrapper. The stock HCI controller uses an older stack. Keep stock B0N, provision and HCI together if qualifying an app-only experiment. For the matched build above, install the complete own set. [Local SWD tools](../tools/swd/README.md) · [MCUboot image tool](https://docs.mcuboot.com/imgtool.html)
 
 ### First SWD session and flash decision
 

@@ -114,6 +114,12 @@ def wait_until(predicate, description: str, timeout: float = 2.0) -> None:
         sleep(0.001)
 
 
+class RawMemoryOnly:
+    def will_init_target(self, target, init_sequence) -> None:
+        init_sequence.remove_task("unlock_device")
+        init_sequence.remove_task("create_flash")
+
+
 @contextmanager
 def halted_pendant(probe_id: str, *, resume: bool):
     """Attach without reset or pack debug sequences, then halt both AHB cores."""
@@ -133,9 +139,11 @@ def halted_pendant(probe_id: str, *, resume: bool):
         with Session(
             matches[0], project_dir=project, no_config=True, pack=str(pack),
             target_override=TARGET, frequency=125000, dap_protocol="swd",
-            connect_mode="attach", auto_unlock=False, resume_on_disconnect=False,
+            auto_open=False, connect_mode="attach", auto_unlock=False, resume_on_disconnect=False,
             **{"pack.debug_sequences.enable": False, "cache.enable_memory": False},
         ) as session:
+            session.delegate = RawMemoryOnly()
+            session.open()
             target = session.target
             if target.dp.dpidr.idr != DPIDR:
                 raise ValueError(f"unexpected SW-DP ID 0x{target.dp.dpidr.idr:08x}")
