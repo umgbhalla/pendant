@@ -1,0 +1,52 @@
+// nRF5340 application core (Cortex-M33, 1 MB flash @0x0, 512 KB RAM @0x20000000).
+// Hand-written for the Limitless Pendant: upstream Renode ships NO nRF5340
+// platform (only nrf52840). Verified by booting the real stock app-core
+// MCUboot on 2026-12-17 (see docs/simulation.md).
+//
+// Peripheral addresses use the SECURE 0x50000000 region, matching our unit's
+// shell readings (NVMC 0x50039000, GPIO P0 0x50842500 / P1 0x50842800,
+// CRYPTOCELL 0x50844000). The UARTE model is reused from nRF52840 because the
+// EasyDMA UARTE register map is compatible enough for console TX.
+//
+// WHAT THIS MODELS: Cortex-M33 CPU, flash, RAM, NVIC, UARTE0/1, CLOCK.
+// WHAT IT DOES NOT MODEL (tagged so stray access logs cleanly, returns 0):
+// NVMC, SPU, GPIO, CRYPTOCELL (CryptoCell-312), SPIM4 (SPI-NAND), IPC/radio,
+// regulators/oscillators. Firmware that busy-waits on those will stall here;
+// that is expected and is the boundary of what the sim can validate.
+
+nvic: IRQControllers.NVIC @ sysbus 0xE000E000
+    -> cpu@0
+
+cpu: CPU.CortexM @ sysbus
+    cpuType: "cortex-m33"
+    nvic: nvic
+
+flash: Memory.MappedMemory @ sysbus 0x0
+    size: 0x100000
+
+ram: Memory.MappedMemory @ sysbus 0x20000000
+    size: 0x80000
+
+uart0: UART.NRF52840_UART @ sysbus 0x50008000
+    easyDMA: true
+    -> nvic@8
+
+uart1: UART.NRF52840_UART @ sysbus 0x50009000
+    easyDMA: true
+    -> nvic@9
+
+clock: Miscellaneous.NRF_CLOCK @ sysbus 0x50005000
+    -> nvic@5
+
+sysbus:
+    init:
+        Tag <0x50039000, 0x50039FFF> "NVMC"
+        Tag <0x50015000, 0x50015FFF> "REGULATORS_OSC"
+        Tag <0x50840000, 0x50840FFF> "SPU"
+        Tag <0x50842500, 0x508427FF> "GPIO_P0"
+        Tag <0x50842800, 0x50842AFF> "GPIO_P1"
+        Tag <0x50844000, 0x50845FFF> "CRYPTOCELL"
+        Tag <0x5000A000, 0x5000AFFF> "SPIM4_NAND"
+        Tag <0x50028000, 0x50028FFF> "IPC"
+        Tag <0x00FF0000, 0x00FF0FFF> "FICR"
+        Tag <0x00FF8000, 0x00FF8FFF> "UICR"

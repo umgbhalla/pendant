@@ -1,0 +1,21 @@
+:name: nrf52840-smoke
+:description: Proof the simulator works end to end: boots a prebuilt Zephyr
+:description: shell on the bundled nRF52840 platform and prints to UART.
+:description: Expected UART output: a "uart:~$" Zephyr shell prompt.
+#
+# Run:  sim/renode --disable-xwt --port 1234 sim/nrf52840-smoke.resc
+#       telnet localhost 1234  ->  'start'  (watch uart analyzer / file backend)
+#
+# The ELF is a stock Antmicro Zephyr-shell demo (fetched + cached by Renode).
+# To run fully offline, download it once and point $bin at the local copy.
+
+using sysbus
+mach create "nrf52840"
+machine LoadPlatformDescription @platforms/cpus/nrf52840.repl
+$bin?=@https://dl.antmicro.com/projects/renode/renode-nrf52840-zephyr_shell_module.elf-gf8d05cf-s_1310072-c00fbffd6b65c6238877c4fe52e8228c2a38bf1f
+showAnalyzer uart0
+macro reset
+"""
+    sysbus LoadELF $bin
+"""
+runMacro $reset

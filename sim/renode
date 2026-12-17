@@ -1,0 +1,11 @@
+#!/bin/sh
+# Thin wrapper around the installed Renode.app (osx-arm64 portable, v1.17.1).
+# Run it from the repo root so that repo-relative @sim/... and @refs/... paths
+# resolve (cwd), while Renode's own @platforms/... resolve via its root marker.
+# Usage (from repo root):  sim/renode [options] sim/<script>.resc
+RENODE_BIN="/Applications/Renode.app/Contents/MacOS/renode"
+if [ ! -x "$RENODE_BIN" ]; then
+  echo "Renode not found at $RENODE_BIN -- see docs/simulation.md for install." >&2
+  exit 1
+fi
+exec "$RENODE_BIN" "$@"

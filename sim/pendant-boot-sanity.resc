@@ -1,0 +1,62 @@
+:name: pendant-boot-sanity
+:description: Load an nRF5340 app-core MCUboot + app image and prove the CPU
+:description: boots it (vector table SP/PC, reset handler executes, image
+:description: parses). Run BEFORE flashing hardware. See docs/simulation.md.
+#
+# Batch run (prints boot evidence to stdout, then exits):
+#   sim/renode --disable-xwt -P -1 sim/pendant-boot-sanity.resc
+# Interactive run (inspect registers live): delete the final 'quit', then:
+#   sim/renode --disable-xwt --port 1234 sim/pendant-boot-sanity.resc &
+#   telnet localhost 1234      # try: cpu PC / cpu SP / cpu ExecutedInstructions
+#
+# SWAP THESE for YOUR OWN build once you have it, e.g.:
+#   $boot=@BUILD_DIR/mcuboot/zephyr/zephyr.bin             (loader @ 0x0)
+#   $app =@BUILD_DIR/usb_firmware/zephyr/zephyr.signed.bin  (app @ 0x14000)
+# Defaults point at the axAilotl reference binaries (gitignored refs/).
+
+$boot?=@refs/axAilotl__limitless-pendant-firmware/bootloader/nrf5340-appcore-boot-0x0-0x14000.bin
+$app?=@refs/axAilotl__limitless-pendant-firmware/bootloader/ours/pendant-1.1.0-ourkey-signed.img
+
+using sysbus
+mach create "pendant"
+machine LoadPlatformDescription @sim/nrf5340_cpuapp.repl
+
+# Mute the unmodelled-peripheral access warnings (NAND/SPU/CRYPTOCELL/regs);
+# keep CPU logging so the vector-table load is visible on stdout.
+logLevel 3 sysbus
+
+sysbus LoadBinary $boot 0x0
+sysbus LoadBinary $app 0x14000
+
+# Our unit ships APPROTECT/SECUREAPPROTECT open (0x50FA50FA); mirror that.
+sysbus WriteDoubleWord 0x00FF8000 0x50FA50FA
+sysbus WriteDoubleWord 0x00FF801C 0x50FA50FA
+cpu VectorTableOffset 0x0
+
+echo ""
+echo ">>> reset vector SP @0x0  (expect 0x2004F860, in RAM) ="
+sysbus ReadDoubleWord 0x0
+echo ">>> reset vector PC @0x4   (expect 0x000047D5, thumb) ="
+sysbus ReadDoubleWord 0x4
+echo ">>> app MCUboot IMAGE_MAGIC @0x14000 (expect 0x96F3B83D) ="
+sysbus ReadDoubleWord 0x14000
+echo ">>> app header size @0x14008 (expect 0x00000200) ="
+sysbus ReadDoubleWord 0x14008
+
+# Step the reset handler deterministically. 'cpu Step N' always terminates;
+# 'start'+RunFor would block forever on the busy-wait for REGULATORS_OSC
+# (0x50015xxx), a peripheral this sim does not model.
+echo ">>> stepping 30000 instructions through the reset handler..."
+cpu Step 30000
+echo ">>> PC now (past 0x0, inside loader code) ="
+cpu PC
+echo ">>> SP now (below initial SP => stack in use) ="
+cpu SP
+echo ">>> executed instructions (expect 0x7530 = 30000) ="
+cpu ExecutedInstructions
+echo ""
+echo ">>> PASS when: SP@0x0 is RAM, PC@0x4 is an odd address inside the loader,"
+echo ">>> magic=0x96F3B83D, and 30000 instructions ran with no HardFault."
+
+# Deterministic exit for batch/CI. DELETE this line for interactive inspection.
+quit
