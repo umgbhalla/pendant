@@ -6,7 +6,9 @@ Anything that writes requires --execute AND --i-mean-it. Writes are allowlisted 
 the payload window 0x20068000-0x2006A000 plus VTOR/MPU-RBAR/NVIC ISER1/ICER1/STIR and
 (optionally) the getopt state words. NVMC/UICR/flash/NAND are refused outright.
 
-Steps (docs/payload-loader-plan.md):
+Steps (docs/payload-loader-plan.md, docs/rpc-mailbox-proof.md):
+  spawn-rpc    load mailbox.S as thread "rpc" (REQ 0x20068430 / RES 0x20068440)
+  rpc <op>     host-issued call: uptime | cycles | battery (fixed allowlist in mailbox.S)
   rearm-dump   write getopt_state.optind=1 (+place=EMSG) so 'devmem dump' works again (fast verify)
   load         bulk-write bytes with 'devmem load -e <addr>' + hex stream + Ctrl-X Ctrl-Q, then verify
   spawn        load payload + k_work + name + zeroed thread/stack, XN off, RAM VTOR, pend IRQ32,
@@ -24,7 +26,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import fw115_symbols as S  # noqa: E402
 
-WIN_LO, WIN_HI = 0x20068000, 0x2006A000
+WIN_LO, WIN_HI = 0x20068000, 0x2006B000   # 0x2006A000 page = rpc thread stack (static/unreferenced)
 VTOR, RBAR, RNR = 0xE000ED08, 0xE000ED9C, 0xE000ED98
 ISER1, ICER1, STIR = 0xE000E104, 0xE000E184, 0xE000EF00
 IRQ = 32
@@ -144,16 +146,100 @@ def cmd_spawn(p: Plan):
     print('# undo: reboot (dev reset / power cycle). Nothing persistent was written.')
 
 
+# ---------------------------------------------------------------- RPC mailbox (thread "rpc")
+REQ, RES, WORK2, STATUS2, NAME2, CODE2, THREAD2, STACK2 = (
+    0x20068430, 0x20068440, 0x20068460, 0x20068470, 0x20068480, 0x20068500, 0x20068A00, 0x2006A000)
+OPS = {'uptime': 1, 'cycles': 2, 'battery': 3}
+
+
+def payload2():
+    b = (HERE / 'out' / 'mailbox.bin').read_bytes()
+    syms = {}
+    for ln in (HERE / 'out' / 'mailbox.sym').read_text().split('\n'):
+        p = ln.split()
+        if len(p) == 3:
+            syms[p[2]] = int(p[0], 16)
+    assert CODE2 + len(b) <= 0x20068600, 'mailbox payload too large'
+    return b, syms
+
+
+def cmd_spawn_rpc(p: Plan):
+    code, syms = payload2()
+    print('# 1. mailbox code, REQ/RES/k_work/STATUS2/name, zeroed thread object')
+    p.load(CODE2, code)
+    p.load(REQ, bytes(0x10) + bytes(0x20) + struct.pack('<4I', 0, syms['work_handler2'] | 1, 0, 0)
+           + bytes(0x10) + b'rpc\x00')
+    p.load(THREAD2, bytes(0x200))
+    print('# 2. IRQ32 entry of the RAM vector table -> isr2 (rest of table re-verified against flash)')
+    flash_vt = struct.unpack('<85I', (Path(__file__).resolve().parents[3] / 'dumps/flash/chunks/app/00014000.bin').read_bytes()[0x200:0x200 + 340])
+    vt = list(flash_vt); vt[16 + IRQ] = syms['isr2'] | 1
+    p.load(T, struct.pack('<85I', *vt))
+    print('# 3. MPU region 1 XN off (already off while "ours" runs; idempotent)')
+    p.w32(RBAR, 0x20002000)
+    print('# 4. VTOR -> RAM, fire IRQ32, restore VTOR + ICER')
+    p.w32(VTOR, T); p.w32(ISER1, 1 << (IRQ - 32)); p.w32(STIR, IRQ)
+    p.w32(ICER1, 1 << (IRQ - 32)); p.w32(VTOR, S.CONST['vtor_flash'])
+    if p.execute:
+        time.sleep(1.0)
+        st = p.sh.read_words([STATUS2, STATUS2 + 4, STATUS2 + 8, STATUS2 + 12])
+        print('STATUS2 tid=0x%x submit_rc=%d isr_hits=%d loops=%d' % tuple(st[STATUS2 + 4 * i] for i in range(4)))
+
+
+def decode(op, status, lo, hi):
+    if op == 1:
+        t = lo | (hi << 32)
+        return {'ticks': t, 'uptime_ms': t * 1000 >> 15}
+    if op == 2:
+        return {'cycles': lo}
+    if op == 3:
+        b = struct.pack('<II', lo, hi)
+        mv, ma, c, pct, mah = struct.unpack('<HhbBB', b[:7])
+        return {'mV': mv, 'mA': ma, 'C': c, 'pct': pct, 'mAh': mah, 'ret': '0x%x' % status}
+    return {'status': '0x%x' % status}
+
+
+def rpc(p: Plan, op: int, arg0=0, arg1=0, timeout=3.0):
+    """Write REQ (args first, opcode last), wait for the thread to clear it, read RES."""
+    print('  rpc op=%d: devmem 0x%x <- args, 0x%x <- %d; poll until 0' % (op, REQ + 4, REQ, op))
+    if not p.execute:
+        return None
+    seq0 = p.sh.read32(RES + 12)
+    p.w32(REQ + 4, arg0); p.w32(REQ + 8, arg1)
+    p.sh.cmd('devmem 0x%x 32 0x%x' % (REQ, op))          # opcode last (no readback: thread may clear it)
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if p.sh.read32(REQ) == 0:
+            break
+        time.sleep(0.02)
+    else:
+        raise SystemExit('rpc timeout: REQ not consumed')
+    r = p.sh.read_words([RES, RES + 4, RES + 8, RES + 12, RES + 16])
+    status, lo, hi, seq, echo = (r[RES + 4 * i] for i in range(5))
+    assert echo == op and seq == seq0 + 1, 'RES mismatch (echo %d seq %d->%d)' % (echo, seq0, seq)
+    out = {'op': op, 'seq': seq, 'latency_s': round(time.time() - t0, 3)}
+    out.update(decode(op, status, lo, hi))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('step', choices=['rearm-dump', 'spawn'])
+    ap.add_argument('step', choices=['rearm-dump', 'spawn', 'spawn-rpc', 'rpc'])
+    ap.add_argument('op', nargs='?', help='rpc: uptime | cycles | battery | <int>')
+    ap.add_argument('args', nargs='*', type=lambda s: int(s, 0))
     ap.add_argument('--execute', action='store_true')
     ap.add_argument('--i-mean-it', action='store_true')
     a = ap.parse_args()
     if a.execute and not a.i_mean_it:
         ap.error('--execute needs --i-mean-it (owner greenlight required)')
     p = Plan(a.execute)
-    {'rearm-dump': cmd_rearm, 'spawn': cmd_spawn}[a.step](p)
+    if a.step == 'rpc':
+        if not a.op:
+            ap.error('rpc needs an op: %s' % ', '.join(OPS))
+        op = OPS.get(a.op) or int(a.op, 0)
+        args = (a.args + [0, 0])[:2]
+        print(rpc(p, op, *args))
+        return
+    {'rearm-dump': cmd_rearm, 'spawn': cmd_spawn, 'spawn-rpc': cmd_spawn_rpc}[a.step](p)
 
 
 if __name__ == '__main__':
