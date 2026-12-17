@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="t">
+  <title id="t">Limitful</title>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#0b6b58"/>
+  <g transform="translate(64.0 64.0)" fill="#f4c63a">
+    <path d="M -2.73 0 L -6.72 -35.28 A 6.72 6.72 0 0 1 6.72 -35.28 L 2.73 0 Z" transform="rotate(0)"/>
+    <path d="M -2.73 0 L -6.72 -35.28 A 6.72 6.72 0 0 1 6.72 -35.28 L 2.73 0 Z" transform="rotate(60)"/>
+    <path d="M -2.73 0 L -6.72 -35.28 A 6.72 6.72 0 0 1 6.72 -35.28 L 2.73 0 Z" transform="rotate(120)"/>
+    <path d="M -2.73 0 L -6.72 -35.28 A 6.72 6.72 0 0 1 6.72 -35.28 L 2.73 0 Z" transform="rotate(180)"/>
+    <path d="M -2.73 0 L -6.72 -35.28 A 6.72 6.72 0 0 1 6.72 -35.28 L 2.73 0 Z" transform="rotate(240)"/>
+    <path d="M -2.73 0 L -6.72 -35.28 A 6.72 6.72 0 0 1 6.72 -35.28 L 2.73 0 Z" transform="rotate(300)"/>
+    <circle r="4.41"/>
+  </g>
+</svg>

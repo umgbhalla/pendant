@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+.env
+.env.*
+.DS_Store
+
+# Recordings pulled off the pendant. Never commit these.
+/data/
+
+# Personal workspace scripts.
+.paradev/
+
+# The assembled website (sh site/build.sh).
+_site/
