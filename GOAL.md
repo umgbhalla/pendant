@@ -21,13 +21,14 @@ Win state, in order:
    live local protobuf-framed streaming over USB, stored-page
    FlashPage/StorageBufferMsg protobuf sync over USB, AND nRF7002 full
    system/STA driver + WPA2 supplicant + internal-flash 96 KiB RPU firmware
-   partition, AND net-core HCI controller + app BLE GATT transport are
-   implemented; the system-mode RPU patch upload/CRC/persistence, live
-   system-mode `wlanscan`, `wlanstatus`, BLE advertising/GATT write↔notify/MTU
-   247/reconnect/persistence are hardware-verified. NEXT: real WPA association +
-   DHCP + `wlanudp` transport (needs local AP SSID/passphrase/hotspot), then
-   stock protobuf audio frames over the BLE GATT transport and recipient-key
-   enrollment UX.
+   partition, AND net-core HCI controller + app BLE GATT transport with stock
+   `BLEMessageFromPendantToNative` envelope framing and
+   `StorageBufferMsg`/`RealTimeAudioData` audio protobufs are implemented; the
+   system-mode RPU patch upload/CRC/persistence, live system-mode `wlanscan`,
+   `wlanstatus`, BLE advertising/GATT MTU 247/reconnect/persistence, and stock
+   BLE batch/live audio framing are hardware-verified. NEXT: real WPA
+   association + DHCP + `wlanudp` transport (needs local AP
+   SSID/passphrase/hotspot), and recipient-key enrollment UX.
 
 The software-only pre-lock bridge was **zcbor recursion → idle exception-frame
 hijack → SRAM shellcode → NVMC loader rewrite**, proven in Renode/Unicorn and then
@@ -382,28 +383,43 @@ executed on the device over serial recovery. See
   `wlanstatus`, `wlanudp <ip> <port> <payload>`. **Blocked:** real WPA2
   association/DHCP/UDP transport needs a local test AP SSID/passphrase or
   hotspot from the owner.
-- **BLE GATT transport — DONE + hardware-verified (2026-12-18):** own
-  126,244 B B0N-signed net-core HCI controller (`build/custom-ble-net`,
-  built from NCS `hci_ipc`, own net key; offline B0N PCD-copy emulator
-  `spin_copy_success/DONE`) is embedded in the app and auto-flashed via PCD
-  (`NET1` heartbeat at shared SRAM `0x2007EFF0`, `pcd=0xf103ce5d`). App host
-  (`CONFIG_BT=y`, peripheral, stock Limitless service UUIDs `632de001`/
-  `632de002`/`632de003`, advertised name `Pendant`, fixed random static address
-  `F6:CE:36:12:34:56`, write→notify echo, `blestatus`/`blesend`/`bleadv`)
-  coexists with Wi-Fi system/STA. Host `bleak` hardware evidence: connected
+- **BLE GATT transport + stock audio envelope — DONE + hardware-verified
+  (2026-12-18):** own 126,244 B B0N-signed net-core HCI controller
+  (`build/custom-ble-net`, built from NCS `hci_ipc`, own net key; offline B0N
+  PCD-copy emulator `spin_copy_success/DONE`) is embedded in the app and
+  auto-flashed via PCD (`NET1` heartbeat at shared SRAM `0x2007EFF0`,
+  `pcd=0xf103ce5d`). App host (`CONFIG_BT=y`, peripheral, stock Limitless
+  service UUIDs `632de001`/`632de002`/`632de003`, advertised name `Pendant`,
+  fixed random static address `F6:CE:36:12:34:56`, open write/notify GATT,
+  `blestatus`/`blesend`/`bleadv`) coexists with Wi-Fi system/STA. Stock BLE
+  framing is implemented in `build/custom-fw/src/src/ble.c`: incoming
+  `BLEMessageFromNativeToPendant` fragments are reassembled into
+  `ServerCommandMsg` (request_id/SetCurrentTime/DownloadFlashPages/
+  DeleteFlashPage parsed), and outgoing messages are fragmented
+  `BLEMessageFromPendantToNative` envelopes wrapping stock `PendantAllMsg`
+  protobufs. `DownloadFlashPages{batch=1,realtime=0}` streams stored plaintext
+  segments as `StorageBufferMsg`/flash_page pages; `{realtime=1}` streams live
+  Opus frames as `RealTimeAudioData`; `{0,0}` stops. Host `bleak` hardware
+  evidence (`docs/evidence/device-ble-proto-audio-2026-12-18.md`): connected
   `Pendant` (UUID `6145FE8C-D5D1-A51B-A2B1-A68ED7961235`), MTU **247**,
-  discovered `632de001`, 28-byte write echoed as notify (`ECHO_MATCH=True`),
-  shell `blesend hello-from-shell` delivered (`SHELL_NOTIFY_MATCH=True`),
-  disconnect re-advertised (`adv_rc=0`), and reconnect after `kernel reboot cold`
-  echoed `after-reboot-echo` (`TEST_RC=0`); Wi-Fi `wlanscan`/`wlanstatus` and
-  audio `micsegment 300` (seq1 at `0xDE000`)/`micsync 1` still pass
-  (`docs/evidence/device-ble-gatt-nrf5340-2026-12-18.md`). Final layout: app
-  slot `0x14000..0xDE000` (0xCA000 = 827,392 B max incl. embedded controller),
-  audio `0xDE000..0xE8000` (0xA000 = 5 slots), nRF70 patch `0xE8000..0x100000`.
-  Footprint: **FLASH 822,456 / 827,226 B (99.42%, 4,770 B free)**, **RAM
-  445,296 / 450,560 B (98.83%, 5,264 B free)**; signed app 822,607 B, CRC32
-  `0xcf9f809b`; generic `device`/`date`/`devmem`/thread shell commands were
-  disabled to fit BLE.
+  2-fragment command reassembly (`SetDeviceName` 300 B, `rx_frags=8
+  rx_cmds=7 rx_errors=0`), one stored page delivered in 6 envelope fragments
+  (`raw_len=1164`, `ingest=2 session=1 run=1 seq=1 index=1`, 18 chunks /
+  16 valid 60-byte CELT `0xb8` Opus packets, `num_frames=1`), and live
+  `RealTimeAudioData` (`stream_id=1`, `first_frame_index=0..12`, `ts_ms`
+  ~20 ms spacing, `opus_len=60`, TOC `0xb8`, `frame_sizes=[320]`) with no
+  frames after stop. All of this still passed after `kernel reboot cold`,
+  alongside `wlanpatch info`, `wlanstatus probe_rc=0`, `wlanscan` real BSSes,
+  and `micsync 1`. Final layout: app slot `0x14000..0xDE000` (0xCA000 =
+  827,392 B max incl. embedded controller), audio `0xDE000..0xE8000` (0xA000 =
+  5 slots), nRF70 patch `0xE8000..0x100000`. Footprint: **FLASH 824,764 /
+  827,226 B (99.70%, 2,462 B free)**, **RAM 448,640 / 450,560 B (99.57%,
+  1,920 B free)**; raw app CRC32 `0x8d51574d` sha256 `e61d7b14…97b0`; signed
+  app 824,916 B CRC32 `0x488bfcb1` sha256 `c097b583…5b50`, `imgtool verify` OK
+  (digest `f12349b5…83bc`), uploaded via loader recovery in 70.0 s
+  (`update-app-ble-proto-2026-12-18.log`), loader unchanged `fee2b4dc…d010`;
+  generic `device`/`date`/`devmem`/thread shell commands were disabled to fit
+  BLE.
 - **Net core:** currently our B0N-signed **126,244 B HCI IPC controller** at
   `0x01008800` (`build/custom-ble-net/signed_by_b0_ble.bin`, raw 126,068 B,
   sha256 `c32917dc…c9` / signed `cf380f23…802`) with `NET1` heartbeat at
@@ -480,10 +496,11 @@ executed on the device over serial recovery. See
   `docs/evidence/device-audio-hpke-encryption-2026-12-18.md`,
   `docs/evidence/device-audio-stream-protobuf-2026-12-18.md`,
   `docs/evidence/device-audio-flashpage-sync-2026-12-18.md`). BLE GATT
-  transport is now implemented and hardware-verified (see above); NEXT audio
-  work: stock `StorageBufferMsg`/`RealTimeAudioData` protobuf framing over the
-  BLE GATT transport, recipient-key enrollment UX, and optional mapping of HPKE
-  kind=2 containers to stock AES-GCM `EncryptedBytes`.
+  transport with stock envelope framing and `StorageBufferMsg`/
+  `RealTimeAudioData` audio protobufs is now implemented and hardware-verified
+  (see above); NEXT audio work: recipient-key enrollment UX, optional mapping of
+  HPKE kind=2 containers to stock AES-GCM `EncryptedBytes`, and encrypted
+  BLE SMP bonding (currently the local GATT transport is open).
 - **Recovery safety — DONE (2026-12-18):** app shell `recovery` command sets nRF
   GPREGRET1 retention boot-mode and resets; our loader clears it and enters CDC
   recovery `2FE3:0110`. Verified hardware update cycle: old-app devmem+reboot →
@@ -499,6 +516,7 @@ executed on the device over serial recovery. See
   `docs/evidence/device-recovery-trigger-2026-12-18.md`,
   `docs/evidence/device-net-core-owned-2026-12-18.md`,
   `docs/evidence/device-ble-gatt-nrf5340-2026-12-18.md`,
+  `docs/evidence/device-ble-proto-audio-2026-12-18.md`,
   `docs/evidence/device-local-audio-2026-12-18.md`,
   `docs/evidence/device-audio-opus-2026-12-18.md`,
   `docs/evidence/device-audio-segment-store-2026-12-18.md`,

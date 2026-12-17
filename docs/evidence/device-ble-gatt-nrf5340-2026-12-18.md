@@ -200,11 +200,15 @@ and stock `micsync` path still work.
 
 ## Notes / remaining
 
-- The BLE GATT transport is currently verified as an open write↔notify
-  transport with the stock service/characteristic UUIDs; the stock encrypted
-  bond/Pairing and full stock `BLEMessageFromNativeToPendant` /
-  `StorageBufferMsg` / `RealTimeAudioData` protobuf command set are not yet
-  implemented over BLE.
+- **Superseded 2026-12-18:** the write↔notify echo transport described here was
+  replaced by the stock `BLEMessageFromNativeToPendant/PendantToNative` envelope
+  and `StorageBufferMsg`/`RealTimeAudioData` audio framing documented in
+  `docs/evidence/device-ble-proto-audio-2026-12-18.md` (same GATT UUIDs/MTU/
+  controller; both paths hardware-verified and reboot-tested). The open GATT
+  transport still does not enforce bond/encryption.
+- The initial transport was first verified as an open write↔notify transport
+  with the stock service/characteristic UUIDs; the stock encrypted
+  bond/Pairing remains unimplemented over BLE.
 - The generic Zephyr `device`, `date`, `devmem` and thread shell commands were
   disabled to fit the BLE host stack in internal flash; custom shell commands
   and `kernel reboot cold` remain.
