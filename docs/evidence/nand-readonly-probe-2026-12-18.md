@@ -36,6 +36,10 @@ Status: **built and compiled offline; hardware run pending closure of the
   `26910db231abb0e6aee7c1c6008244dbc87d00a27c387033c0411f3aff130cd6`;
   build log `build/moment-fw/build-nandprobe-2026-12-18.log`; artifact preserved
   at `build/moment-fw/moment.signed.bin`.
+- Later offline rebuild (after simulator/review fixes to power FSM/main):
+  raw 504,556 B / signed 504,706 B, FLASH 60.99% / RAM 317,916 B (70.56%),
+  digest `2f9510fe8a37c9a89c93fad59412aee9ab9b1003cb94bea512378d836413013f`;
+  preserved `build/moment-fw/moment.signed.bin`.
 - Next: after 60-minute bench finishes, flash this signed moment app through
   unchanged loader recovery, run `nandprobe` once, record per-CS ID results
   (expected 02/04 `.. 2C 35`), then plan owner-approved raw backup before any

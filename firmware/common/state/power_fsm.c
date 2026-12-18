@@ -36,17 +36,25 @@ enum pendant_power_action pendant_power_sample(struct pendant_power *p,
 	if (p == NULL || s == NULL || !s->valid) {
 		return PENDANT_POWER_ACT_NONE;
 	}
-	if (p->state == PENDANT_POWER_STANDBY ||
-	    p->state == PENDANT_POWER_THERMAL_FAULT) {
-		/* Keep latched faults/standby until explicit recover/wake. */
-		return PENDANT_POWER_ACT_NONE;
-	}
-
+	/* Always retain latest valid sample fields so wake/recover classify from
+	 * current VBUS/SOC/temp rather than stale pre-standby/pre-fault values. */
 	p->vbus = s->vbus;
 	p->charging = s->charging;
 	p->soc = s->soc;
 	p->temp_c = s->temp_c;
 	p->valid_samples++;
+
+	if (p->state == PENDANT_POWER_THERMAL_FAULT) {
+		/* Latched until explicit recover; latest cool sample is retained. */
+		return PENDANT_POWER_ACT_NONE;
+	}
+	if (p->state == PENDANT_POWER_STANDBY) {
+		if (s->temp_c >= PENDANT_POWER_THERMAL_LIMIT_C) {
+			p->state = PENDANT_POWER_THERMAL_FAULT;
+			return PENDANT_POWER_ACT_LATCH_THERMAL;
+		}
+		return PENDANT_POWER_ACT_NONE;
+	}
 
 	enum pendant_power_state old = p->state;
 	enum pendant_power_state next = classify(s);
@@ -74,13 +82,28 @@ enum pendant_power_action pendant_power_enter_standby(struct pendant_power *p)
 	return PENDANT_POWER_ACT_ENTER_LOW_POWER;
 }
 
+static enum pendant_power_state classify_stored(const struct pendant_power *p)
+{
+	struct pendant_power_sample s = {
+		.valid = true, .vbus = p->vbus, .charging = p->charging,
+		.soc = p->soc, .temp_c = p->temp_c,
+	};
+
+	return classify(&s);
+}
+
 enum pendant_power_action pendant_power_wake(struct pendant_power *p)
 {
 	if (p == NULL || p->state != PENDANT_POWER_STANDBY) {
 		return PENDANT_POWER_ACT_NONE;
 	}
-	p->state = (p->vbus && p->charging) ? PENDANT_POWER_CHARGING
-					    : PENDANT_POWER_BATTERY_OK;
+	enum pendant_power_state next = classify_stored(p);
+
+	if (next == PENDANT_POWER_THERMAL_FAULT) {
+		p->state = PENDANT_POWER_THERMAL_FAULT;
+		return PENDANT_POWER_ACT_LATCH_THERMAL;
+	}
+	p->state = next;
 	return PENDANT_POWER_ACT_WAKE;
 }
 
@@ -89,8 +112,13 @@ enum pendant_power_action pendant_power_recover_thermal(struct pendant_power *p)
 	if (p == NULL || p->state != PENDANT_POWER_THERMAL_FAULT) {
 		return PENDANT_POWER_ACT_NONE;
 	}
-	p->state = (p->vbus && p->charging) ? PENDANT_POWER_CHARGING
-					    : PENDANT_POWER_BATTERY_OK;
+	enum pendant_power_state next = classify_stored(p);
+
+	if (next == PENDANT_POWER_THERMAL_FAULT) {
+		/* Latest valid sample is still at/above thermal limit: stay latched. */
+		return PENDANT_POWER_ACT_NONE;
+	}
+	p->state = next;
 	return PENDANT_POWER_ACT_RECOVER_THERMAL;
 }
 

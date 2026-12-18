@@ -35,4 +35,9 @@ tracked firmware building blocks also live under `common/audio/` (DMIC + pinned
 Opus 1.6.1 fixed-point), `common/storage/` (OPNDOP1 slot store + OPNDES1 header + host-tested seal-only
 `nand_ring` log-structured ring/FTL), and `common/crypto/` (HPKE PSA sender).
 Host NAND power-cut harness: `firmware/tests/run_nand_tests.sh` (simulated
-4096 B × 64-page blocks, no device access). Auth/security remains minimal per owner.
+4096 B × 64-page blocks, no device access). Full behavioral digital-twin
+simulator (`firmware/sim/pendant_sim.c`, `firmware/tests/run_sim_tests.sh`) links
+these real FSMs + NAND ring with virtual button/time/power/seal/power-cut/star
+journal scenarios (including accelerated 60-min); see `firmware/sim/README.md`
+and `docs/evidence/pendant-simulator-2026-12-18.md`. Auth/security remains
+minimal per owner.

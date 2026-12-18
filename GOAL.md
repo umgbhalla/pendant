@@ -115,12 +115,20 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       corruption rejection, bad blocks, wrap eviction; plaintext flag rejected;
       60 s record = 204,360 B sealed = 51 pages fits one 256 KiB block, 8 h =
       480 blocks/120 MiB, 12 h = 720 blocks/180 MiB) —
-      `docs/evidence/nand-ring-sim-2026-12-18.md`. RePendant pin map resolved and
-      one-shot **read-only `nandprobe`** built offline (0x9F ID only; no
-      write/erase/program opcodes; raw 504,208 B/signed 504,358 B) —
-      `docs/evidence/nand-readonly-probe-2026-12-18.md`. Hardware run pending
-      60-min bench completion; then owner-approved raw backup before any
-      scratch erase/program.
+      `docs/evidence/nand-ring-sim-2026-12-18.md`; integrated into host
+      digital-twin simulator. RePendant pin map resolved and one-shot
+      **read-only `nandprobe`** built offline (0x9F ID only; no
+      write/erase/program opcodes) —
+      `docs/evidence/nand-readonly-probe-2026-12-18.md`. Latest combined offline
+      moment build (probe + simulator bug fixes): raw 504,556 B / signed 504,706 B
+      (60.99% flash / 70.56% RAM), digest `2f9510fe…013f`; preserved
+      `build/moment-fw/moment.signed.bin`, **not flashed while 60-min bench runs**.
+      Web/local hardware research persisted in
+      `docs/hardware-research-2026-12-18.md` (NAND part MT29F4G01ABBFD/12 512MiB
+      single-die, 4 CS likely slots/variant; IMU I2C1 0x6a no verified IRQ; P0.25
+      is blue LED not haptic; battery Grepow 373026 245mAh/FCC; no public full
+      emulator). After bench: flash/probe once, raw backup owner-approved before
+      any scratch erase/program.
 - [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
       now captures real native PDM→Opus CELT (24 kbit/s, 2 s segments) and seals
       each segment in RAM via HPKE before committing only encrypted containers;
@@ -145,6 +153,17 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       priority; feature flags default ambient/NAND/OTA/haptic/IMU/macOS-mic off;
       compact host check passes (default + ambient-enabled). Evidence:
       `docs/evidence/firmware-state-machines-2026-12-18.md`.
+- [x] **Host behavioral digital-twin simulator:** tracked `firmware/sim/pendant_sim.c`
+      links real FSM + NAND ring modules and models virtual clock, button/star/
+      session timing, 2 s sealed capture segments, mark journal wrap, power
+      policy, NAND power-cut injection across all erase/page/header/commit
+      boundaries, bad blocks/wrap, and accelerated 60-min (3,600,000 ms / 1,800
+      segments / 59 stars / ring latest 8 exact) — `firmware/tests/run_sim_tests.sh`
+      all scenarios pass; hardware-free evidence
+      `docs/evidence/pendant-simulator-2026-12-18.md`. Agent review fixes applied:
+      power wake/recover uses fresh fields; capture/seal/commit faults latch both
+      FSMs + recover; ambient start/pause/resume audio wiring; power auto-save/
+      critical/thermal stop capture; no optimistic star flash on marker failure.
 - [x] **Wired clean `moment` profile (hardware-verified):** `firmware/moment/`
       links common FSMs with real button polling (input-only), BQ27427 read-only
       power sampling, LED pattern output, shell `state`/`fsm`/`hwprobe`, and

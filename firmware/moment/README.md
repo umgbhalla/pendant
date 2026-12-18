@@ -9,6 +9,10 @@ audio/Wi-Fi/BLE stacks yet and without touching the loader.
 - `hwprobe` — read-only hardware truth: button `P1.05` (input + pull-up,
   active-low, logical pressed state), RGB PWM0 readiness/current RGB, and
   explicitly unverified IMU/NAND/haptic (no guessed pins driven).
+- `nandprobe` — one-shot **read-only** NAND ID probe (SPIM4 P1.08/09/10, aux
+  P1.07 high-only, CS {P1.13,P1.15,P1.11,P1.12}; 0x9F READ ID ×3 per CS only;
+  no write/erase/program opcodes; one-shot latch; bounded SPIM4 STOP/teardown).
+  Latest offline build includes it; hardware run pending bench completion.
 - `state` — capture/storage/power/UX FSM states, stars/sessions, dropped/
   committed counts, plaintext/sealed/plaintext_committed invariants, policy flags.
 - `fsm` — `fsm tap|hold|fault|recover` for capture/UX path; a real capture worker

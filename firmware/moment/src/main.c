@@ -123,11 +123,29 @@ apply_capture_event_locked(enum pendant_capture_event ev)
 			printk("MOMENT_AUDIO: session start requested\n");
 		}
 		break;
+	case PENDANT_CAP_ACT_START_AMBIENT:
+		if (!g_audio_busy) {
+			g_audio_stop = false;
+			g_audio_busy = true;
+			g_session_start_ms = k_uptime_get();
+			k_sem_give(&g_audio_start_sem);
+			printk("MOMENT_AUDIO: ambient session start requested\n");
+		}
+		break;
 	case PENDANT_CAP_ACT_SAVE_MOMENT:
 	case PENDANT_CAP_ACT_STOP_AMBIENT:
+	case PENDANT_CAP_ACT_PAUSE_AMBIENT:
 		if (g_audio_busy) {
 			g_audio_stop = true;
-			printk("MOMENT_AUDIO: stop requested; finalizing segment\n");
+			printk("MOMENT_AUDIO: stop/pause requested; finalizing segment\n");
+		}
+		break;
+	case PENDANT_CAP_ACT_RESUME_AMBIENT:
+		if (!g_audio_busy) {
+			g_audio_stop = false;
+			g_audio_busy = true;
+			k_sem_give(&g_audio_start_sem);
+			printk("MOMENT_AUDIO: ambient session resume requested\n");
 		}
 		break;
 	case PENDANT_CAP_ACT_WRITE_STAR: {
@@ -149,13 +167,14 @@ apply_capture_event_locked(enum pendant_capture_event ev)
 			       mark.frame_index,
 			       (unsigned long long)mark.uptime_ms,
 			       mark.nearest_seq);
+			g_star_flash = true;
+			k_work_reschedule(&star_done_work, K_MSEC(120));
 		} else {
+			/* No optimistic star flash when durable marker write failed. */
 			printk("MOMENT_MARK: record failed rc=%d\n", mrc);
 		}
-		g_star_flash = true;
 		printk("MOMENT_STAR: count=%u session=%u\n",
 		       g_cap.star_count, g_cap.session_id);
-		k_work_reschedule(&star_done_work, K_MSEC(120));
 		break;
 	}
 	case PENDANT_CAP_ACT_FAULT_LATCH:
@@ -267,9 +286,9 @@ static void audio_capture_thread(void *p1, void *p2, void *p3)
 			if (crc != 0) {
 				printk("MOMENT_AUDIO: capture failed rc=%d\n", crc);
 				k_mutex_lock(&g_lock, K_FOREVER);
-				if (g_storage.state == PENDANT_STORAGE_ACQUIRING) {
-					(void)apply_storage_event_locked(PENDANT_STORAGE_EV_FAULT);
-				}
+				/* Latch both capture and storage fault so recover clears
+				 * the whole session and records are dropped cleanly. */
+				(void)apply_capture_event_locked(PENDANT_CAP_EV_FAULT);
 				k_mutex_unlock(&g_lock);
 				break;
 			}
@@ -293,6 +312,7 @@ static void audio_capture_thread(void *p1, void *p2, void *p3)
 				printk("MOMENT_AUDIO: seal failed rc=%d\n", src);
 				k_mutex_lock(&g_lock, K_FOREVER);
 				(void)apply_storage_event_locked(PENDANT_STORAGE_EV_SEAL_FAIL);
+				(void)apply_capture_event_locked(PENDANT_CAP_EV_FAULT);
 				k_mutex_unlock(&g_lock);
 				break;
 			}
@@ -305,6 +325,7 @@ static void audio_capture_thread(void *p1, void *p2, void *p3)
 			if (arc != 0) {
 				printk("MOMENT_AUDIO: commit failed rc=%d\n", arc);
 				(void)apply_storage_event_locked(PENDANT_STORAGE_EV_COMMIT_FAIL);
+				(void)apply_capture_event_locked(PENDANT_CAP_EV_FAULT);
 				k_mutex_unlock(&g_lock);
 				break;
 			}
@@ -348,7 +369,18 @@ static void power_thread(void *p1, void *p2, void *p3)
 
 		k_mutex_lock(&g_lock, K_FOREVER);
 		enum pendant_power_action act = pendant_power_sample(&g_power, &ps);
+		bool policy_stop = (act == PENDANT_POWER_ACT_REQUEST_AUTO_SAVE) ||
+				   !pendant_power_capture_allowed(&g_power);
 
+		if (policy_stop && g_audio_busy &&
+		    (g_cap.state == PENDANT_CAPTURE_MOMENT_REC ||
+		     g_cap.state == PENDANT_CAPTURE_AMBIENT_ARMED)) {
+			/* Low/critical/thermal/standby guardrail: auto-save/stop active
+			 * capture through the same capture FSM event path. */
+			printk("MOMENT_POWER: policy stop capture (state=%s action=%d)\n",
+			       pendant_power_state_name(g_power.state), (int)act);
+			(void)apply_capture_event_locked(PENDANT_CAP_EV_HOLD);
+		}
 		if (first || act != PENDANT_POWER_ACT_NONE ||
 		    g_power.state != last_state) {
 			printk("MOMENT_POWER: state=%s valid=%d mv=%u current_ma=%d soc=%u temp_c=%d charging=%d action=%d capture_allowed=%d auto_save=%d errors=%u\n",
