@@ -128,10 +128,18 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       `d397f617bd50924dcde3b5ab411882db5d5537209051b968e95a257c4f6e60cb`,
       flashed via unchanged loader 43.0 s, preserved
       `build/moment-fw/moment.signed.bin`. Web/local hardware research persisted
-      in `docs/hardware-research-2026-12-18.md`. Next: read-only raw array
-      backup (selected pages/host verifier first; full 2×512 MiB needs faster
-      binary USB path), bounded raw driver with range guard, then single-block
-      scratch write test; no scratch erase/program until then.
+      in `docs/hardware-research-2026-12-18.md`. **Read-only raw page backup/verifier
+      done:** `nandread <cs> <row> [dump]` + host `tools/usb/nand_read_backup.py`
+      double-read/verified selected rows `0,63,64,65536,131071` on CS1/CS3
+      (4352 B raw, status=0x00 ecc=0 config=0x10 clean=1, CRC+sha256 manifest,
+      private `dumps/nand-readonly/`; CS1 non-blank, CS3 sample blank); latest
+      raw 507,356 B/signed 507,507 B build digest `60abed9b…efbf` flashed via
+      unchanged loader 43.1 s; no erase/program/feature write. Full 2×512 MiB
+      dump design (higher SPIM4 clock + binary USB CDC CRC/ACK bulk stream)
+      documented in `docs/evidence/nand-readonly-backup-2026-12-18.md`. Next:
+      host-tested bounded raw driver with single-block scratch-range guard +
+      single-block scratch plan then owner-approved device scratch test, plus
+      gap-free continuous capture worker redesign.
 - [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
       captures real native PDM→Opus CELT (24 kbit/s, 2 s segments), seals each
       segment in RAM via HPKE before committing only encrypted containers;

@@ -27,6 +27,10 @@ audio/Wi-Fi/BLE stacks yet and without touching the loader.
   (host `tools/audio/sealed_read.py` HPKE-opens and decodes them locally).
 - `ownerkey [130-hex]` — show/set RAM-only HPKE recipient public key (lab default
   matches local host test key; private key never in firmware).
+- `nandread <cs 0..3> <row 0..131071> [dump]` — repeatable read-only raw NAND
+  page reader (4352 B main+spare, ECC-enabled config 0x10 check, no feature
+  write/erase/program); host `tools/usb/nand_read_backup.py` double-reads,
+  CRC/sha verifies, and stores private selected-page backups.
 - `marks list` — list durable star markers from the dedicated 8 KiB
   `pendant_marks` partition (`0xFE000..0x100000`, CRC32/readback, survives
   reboot); `fsm tap` during recording writes a marker with session/star/frame/
@@ -36,8 +40,8 @@ audio/Wi-Fi/BLE stacks yet and without touching the loader.
 - Native capture path: nRF PDM DMIC + Opus 1.6.1 fixed-point CELT on-device
   (24 kbit/s, 60 B/20 ms, 2 s segments, 7,160 B sealed stored per segment);
   plaintext is RAM-only and never committed as plaintext. Current footprint:
-  505,496 B raw / 505,646 B signed, `imgtool verify` OK digest
-  `d397f617…e60cb`; board storage overlay adds 8 KiB `pendant_marks` (nRF70
+  507,356 B raw / 507,507 B signed, `imgtool verify` OK digest
+  `60abed9b…efbf`; board storage overlay adds 8 KiB `pendant_marks` (nRF70
   patch region reduced to 0x16000; unused by this profile); artifact
   `build/moment-fw/moment.signed.bin`;
   evidence `docs/evidence/firmware-moment-audio-2026-12-18.md`,

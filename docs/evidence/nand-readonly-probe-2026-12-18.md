@@ -82,8 +82,7 @@ $ netstatus → net ipc magic=0x4e455431 (NET1) count=33
   (`stopped=1 aux_high=1 bus_released=1`), app healthy and idle.
 - Raw logs: `build/moment-fw/nandprobe-hardware-2026-12-18.log` (ID-only build),
   `build/moment-fw/nandprobe-uid-hardware-2026-12-18.log` (UID build).
-- Remaining before any scratch erase/program: read-only raw array backup (full
-  512 MiB dies need a faster binary USB bulk path than shell hex; sample
-  metadata/page backup + host verifier can precede full dump), bounded raw
-  driver with range guard `[SCRATCH_BASE,+LEN)` only, then single-block scratch
-  test. No NAND erase/program has been issued; loader untouched.
+- Follow-up read-only raw page backup/verifier + full-die bulk design:
+  `docs/evidence/nand-readonly-backup-2026-12-18.md`. Selected raw pages from
+  CS1/CS3 backed up privately and host-verified double-read/CRC; no array
+  erase/program/load/write issued; loader untouched.

@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <soc.h>
@@ -34,10 +35,11 @@
 #define NAND_PROBE_MISO 42U
 #define NAND_PROBE_AUX 39U /* P1.07: HIGH only */
 #define NAND_PROBE_AUX_SETTLE_US 5000U
-#define NAND_PROBE_EVENT_US 100000U
-#define NAND_PROBE_POLL_LIMIT 200000U
+#define NAND_PROBE_EVENT_US 500000U
+#define NAND_PROBE_POLL_LIMIT 500000U
 #define NAND_PROBE_UID_BYTES 512U
-#define NAND_PROBE_XFER_MAX (4U + NAND_PROBE_UID_BYTES)
+#define NAND_PROBE_RAW_BYTES 4352U
+#define NAND_PROBE_XFER_MAX (4U + NAND_PROBE_RAW_BYTES)
 
 BUILD_ASSERT(!IS_ENABLED(CONFIG_SPI) && !IS_ENABLED(CONFIG_NRFX_SPIM4),
 	     "Read-only NAND probe requires direct dormant SPIM4 (no SPI driver)");
@@ -49,6 +51,7 @@ static const uint32_t bus_pins[3] = { NAND_PROBE_SCK, NAND_PROBE_MOSI,
 				      NAND_PROBE_MISO };
 static _Alignas(4) uint8_t xfer_tx[NAND_PROBE_XFER_MAX];
 static _Alignas(4) uint8_t xfer_rx[NAND_PROBE_XFER_MAX];
+static _Alignas(4) uint8_t raw_page[NAND_PROBE_RAW_BYTES];
 
 static bool probe_attempted;
 
@@ -513,3 +516,294 @@ static int cmd_nandprobe(const struct shell *sh, size_t argc, char **argv)
 SHELL_CMD_REGISTER(nandprobe, NULL,
 		   "One-shot READ-ONLY NAND probe: 0x9F ID + unique-ID page (B0 restored; no erase/program/array write)",
 		   cmd_nandprobe);
+
+/* ---- selected raw page read-only backup/verifier (repeatable commands) ---- */
+static uint32_t crc32_ieee_local(const uint8_t *data, size_t len)
+{
+	uint32_t crc = 0xFFFFFFFFU;
+
+	for (size_t i = 0; i < len; i++) {
+		crc ^= data[i];
+		for (int b = 0; b < 8; b++) {
+			crc = (crc & 1U) ? ((crc >> 1) ^ 0xEDB88320U) : (crc >> 1);
+		}
+	}
+	return ~crc;
+}
+
+static bool raw_bus_pins_released(void)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(bus_pins); i++) {
+		if (NRF_P1->PIN_CNF[bus_pins[i] - 32U] != 2U) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool raw_cs_outputs_high(void)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(cs_pins); i++) {
+		if (NRF_P1->PIN_CNF[cs_pins[i] - 32U] != 3U ||
+		    nrf_gpio_pin_out_read(cs_pins[i]) != 1U) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/* Re-enter SPIM4 from either reset-idle pins or the safe state left by a prior
+ * cleanup (CS/aux outputs high, bus pins default inputs). */
+static int raw_bus_enter(bool *stopped)
+{
+	bool fresh = pins_idle();
+
+	if (!fresh) {
+		if (!raw_bus_pins_released() || !raw_cs_outputs_high() ||
+		    !observe_aux_high()) {
+			return -EPERM;
+		}
+	} else {
+		if (!all_cs_high()) {
+			return -EIO;
+		}
+		for (size_t i = 0; i < ARRAY_SIZE(cs_pins); i++) {
+			nrf_gpio_cfg_output(cs_pins[i]);
+		}
+		for (size_t i = 0; i < ARRAY_SIZE(cs_pins); i++) {
+			if (nrf_gpio_pin_out_read(cs_pins[i]) != 1U) {
+				return -EIO;
+			}
+		}
+		nrf_gpio_pin_set(NAND_PROBE_AUX);
+		if (nrf_gpio_pin_out_read(NAND_PROBE_AUX) != 1U) {
+			return -EIO;
+		}
+		nrf_gpio_cfg_output(NAND_PROBE_AUX);
+		if (!observe_aux_high()) {
+			return -EIO;
+		}
+		k_busy_wait(NAND_PROBE_AUX_SETTLE_US);
+	}
+	nrf_gpio_pin_clear(NAND_PROBE_SCK);
+	nrf_gpio_pin_clear(NAND_PROBE_MOSI);
+	nrf_gpio_cfg_output(NAND_PROBE_SCK);
+	nrf_gpio_cfg_output(NAND_PROBE_MOSI);
+	nrf_gpio_cfg_input(NAND_PROBE_MISO, NRF_GPIO_PIN_NOPULL);
+	nrf_spim_frequency_set(nand_spim, NRF_SPIM_FREQ_125K);
+	nrf_spim_configure(nand_spim, NRF_SPIM_MODE_0,
+			   NRF_SPIM_BIT_ORDER_MSB_FIRST);
+	nrf_spim_orc_set(nand_spim, 0);
+	nrf_spim_iftiming_set(nand_spim, 0);
+	nrf_spim_pins_set(nand_spim, NAND_PROBE_SCK, NAND_PROBE_MOSI,
+			  NAND_PROBE_MISO);
+	if (nand_spim->FREQUENCY != (uint32_t)NRF_SPIM_FREQ_125K ||
+	    nand_spim->PSEL.SCK != NAND_PROBE_SCK ||
+	    nand_spim->PSEL.MOSI != NAND_PROBE_MOSI ||
+	    nand_spim->PSEL.MISO != NAND_PROBE_MISO ||
+	    NRF_P1->PIN_CNF[8] != 3U || NRF_P1->PIN_CNF[9] != 3U ||
+	    NRF_P1->PIN_CNF[10] != 0U) {
+		return -EIO;
+	}
+	erratum135(true);
+	nrf_spim_enable(nand_spim);
+	if (!nrf_spim_enable_check(nand_spim)) {
+		return -EIO;
+	}
+	*stopped = true;
+	return 0;
+}
+
+static void raw_bus_leave(bool *stopped, bool *bus_released, bool *aux_high)
+{
+	if (*stopped) {
+		nrf_spim_disable(nand_spim);
+		if (nand_spim->ENABLE == 0U) {
+			erratum135(false);
+			nrf_spim_pins_set(nand_spim, NRF_SPIM_PIN_NOT_CONNECTED,
+					  NRF_SPIM_PIN_NOT_CONNECTED,
+					  NRF_SPIM_PIN_NOT_CONNECTED);
+			nrf_spim_tx_buffer_set(nand_spim, NULL, 0);
+			nrf_spim_rx_buffer_set(nand_spim, NULL, 0);
+			for (size_t i = 0; i < ARRAY_SIZE(bus_pins); i++) {
+				nrf_gpio_cfg_default(bus_pins[i]);
+			}
+			bool released = ((nand_spim->PSEL.SCK & BIT(31)) != 0U) &&
+					((nand_spim->PSEL.MOSI & BIT(31)) != 0U) &&
+					((nand_spim->PSEL.MISO & BIT(31)) != 0U);
+			for (size_t i = 0; i < ARRAY_SIZE(bus_pins); i++) {
+				released = released &&
+					   NRF_P1->PIN_CNF[bus_pins[i] - 32U] == 2U;
+			}
+			*bus_released = released;
+			volatile uint8_t *wipe = xfer_rx;
+
+			for (size_t i = 0; i < sizeof(xfer_rx); i++) {
+				wipe[i] = 0;
+			}
+		}
+	}
+	(void)all_cs_high();
+	*aux_high = observe_aux_high();
+}
+
+static int wait_ready_status(uint8_t index, uint8_t *status_out,
+			     uint8_t *ecc_out, bool *stopped)
+{
+	for (int i = 0; i < 200; i++) {
+		uint8_t status = 0xff;
+		int rc = get_feature(index, 0xC0, &status, stopped);
+
+		if (rc != 0) {
+			return rc;
+		}
+		if ((status & 0x01U) != 0U) {
+			k_busy_wait(100);
+			continue;
+		}
+		if ((status & 0x8EU) != 0U) {
+			*status_out = status;
+			return -EIO;
+		}
+		uint8_t ecc = (status >> 4) & 7U;
+
+		*status_out = status;
+		*ecc_out = ecc;
+		if (ecc == 2U || ecc == 4U || ecc == 6U || ecc == 7U) {
+			return -EIO;
+		}
+		return 0;
+	}
+	return -ETIMEDOUT;
+}
+
+/* Read a 4352-byte raw page (main 4096 + spare 256) from one Micron die.
+ * Strictly read-only: no SET FEATURE, no array write/erase/program/load. */
+static int raw_read_one_page(uint8_t index, uint32_t row, uint8_t out[4352],
+			     uint8_t *status_out, uint8_t *ecc_out,
+			     uint8_t *config_out, bool *clean_out)
+{
+	bool stopped = true;
+	bool entered = false;
+	bool bus_released = false;
+	bool aux_high = false;
+	int rc = raw_bus_enter(&stopped);
+
+	*clean_out = false;
+	*status_out = 0;
+	*ecc_out = 0xFF;
+	*config_out = 0;
+	if (rc != 0) {
+		return rc;
+	}
+	entered = true;
+	uint8_t id[4] = { 0 };
+
+	rc = read_id(index, id, &stopped);
+	if (rc == 0 && (id[2] != 0x2CU || id[3] != 0x35U)) {
+		rc = -ENODEV;
+	}
+	uint8_t config = 0;
+
+	if (rc == 0) {
+		rc = get_feature(index, 0xB0, &config, &stopped);
+		*config_out = config;
+		if (rc == 0 && config != 0x10U) {
+			/* Do not alter features; unexpected config refuses read. */
+			rc = -EPERM;
+		}
+	}
+	if (rc == 0) {
+		memset(xfer_tx, 0, 4);
+		memset(xfer_rx, 0, 4);
+		xfer_tx[0] = 0x13; /* PAGE READ: 3-byte big-endian row address */
+		xfer_tx[1] = (uint8_t)(row >> 16);
+		xfer_tx[2] = (uint8_t)(row >> 8);
+		xfer_tx[3] = (uint8_t)row;
+		rc = spi_xfer(index, 4, &stopped);
+	}
+	if (rc == 0) {
+		rc = wait_ready_status(index, status_out, ecc_out, &stopped);
+	}
+	if (rc == 0) {
+		const size_t len = 4U + NAND_PROBE_RAW_BYTES;
+
+		memset(xfer_tx, 0, len);
+		memset(xfer_rx, 0, len);
+		xfer_tx[0] = 0x03; /* READ FROM CACHE column 0 + dummy, raw bytes */
+		rc = spi_xfer(index, len, &stopped);
+		if (rc == 0) {
+			memcpy(out, xfer_rx + 4U, NAND_PROBE_RAW_BYTES);
+		}
+	}
+	if (entered) {
+		raw_bus_leave(&stopped, &bus_released, &aux_high);
+		*clean_out = stopped && bus_released && aux_high;
+	}
+	return rc;
+}
+
+static int cmd_nandread(const struct shell *sh, size_t argc, char **argv)
+{
+	bool dump = false;
+
+	if (argc < 3 || argc > 4 ||
+	    (argc == 4 && strcmp(argv[3], "dump") != 0)) {
+		shell_print(sh, "usage: nandread <cs 0..3> <row 0..131071> [dump]");
+		return -EINVAL;
+	}
+	char *end = NULL;
+	unsigned long cs = strtoul(argv[1], &end, 0);
+
+	if (end == argv[1] || *end != '\0' || cs >= 4UL) {
+		shell_error(sh, "invalid cs: %s", argv[1]);
+		return -EINVAL;
+	}
+	end = NULL;
+	unsigned long row = strtoul(argv[2], &end, 0);
+
+	if (end == argv[2] || *end != '\0' || row >= 131072UL) {
+		shell_error(sh, "invalid row (0..131071): %s", argv[2]);
+		return -EINVAL;
+	}
+	dump = (argc == 4);
+	uint8_t status = 0;
+	uint8_t ecc = 0;
+	uint8_t config = 0;
+	bool clean = false;
+	int rc = raw_read_one_page((uint8_t)cs, (uint32_t)row, raw_page,
+				   &status, &ecc, &config, &clean);
+	uint32_t crc = (rc == 0) ? crc32_ieee_local(raw_page, NAND_PROBE_RAW_BYTES) : 0U;
+
+	shell_print(sh,
+		    "NANDREAD_BEGIN cs=%lu pin=P1.%u row=%lu len=%u status=0x%02x ecc=%u config=0x%02x crc=%08x clean=%d rc=%d",
+		    cs, cs_pin_names[cs], row, (unsigned)NAND_PROBE_RAW_BYTES,
+		    status, ecc, config, crc, clean ? 1 : 0, rc);
+	if (rc == 0 && dump) {
+		static const char digits[] = "0123456789abcdef";
+		char hex[32U * 2U + 1U];
+
+		for (size_t off = 0; off < NAND_PROBE_RAW_BYTES; off += 32U) {
+			for (size_t i = 0; i < 32U; i++) {
+				hex[i * 2U] = digits[raw_page[off + i] >> 4];
+				hex[i * 2U + 1U] = digits[raw_page[off + i] & 0x0FU];
+			}
+			hex[64] = '\0';
+			shell_print(sh, "NANDREAD_CHUNK %lu %lu %u %s", cs, row,
+				    (unsigned)off, hex);
+		}
+		shell_print(sh, "NANDREAD_DONE cs=%lu row=%lu len=%u crc=%08x clean=%d rc=0",
+			    cs, row, (unsigned)NAND_PROBE_RAW_BYTES, crc,
+			    clean ? 1 : 0);
+	}
+	volatile uint8_t *wipe = raw_page;
+
+	for (size_t i = 0; i < sizeof(raw_page); i++) {
+		wipe[i] = 0;
+	}
+	return rc;
+}
+
+SHELL_CMD_REGISTER(nandread, NULL,
+		   "Read-only raw NAND page backup/verify: nandread <cs 0..3> <row 0..131071> [dump] (no erase/program/feature write)",
+		   cmd_nandread);
