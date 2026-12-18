@@ -1,7 +1,9 @@
 # Read-only NAND ID probe build + resolved pin map (2026-12-18)
 
-Status: **DONE — read-only hardware probe executed 2026-12-18 — no chip
-erase/program or feature-write commands.**
+Status: **DONE — read-only hardware probe + unique-ID content/distinctness
+check executed 2026-12-18 — no array erase/program/load/write commands issued.**
+Unique-ID page access switches feature register B0 to `0x40` (`SET FEATURE`)
+and restores the exact original B0 value with readback verification (`restored=1`).
 
 ## Authoritative pin map (COREkunas RePendant driver + hardware docs)
 
@@ -42,32 +44,46 @@ erase/program or feature-write commands.**
   preserved `build/moment-fw/moment.signed.bin`.
 ## Hardware run (2026-12-18, after 60-min bench completion)
 
-- Latest combined signed moment app archived at `build/moment-fw/moment.signed.bin`
-  (raw 504,556 B / signed 504,706 B, digest `2f9510fe…013f`) uploaded through
-  unchanged loader recovery `2FE3:0110` in 42.8 s; device re-enumerated USB
-  `2FE3:0113` “Pendant Moment”. Full app/power-monitor images/keys preserved;
-  loader unchanged `fee2b4dc…d010`.
+- First combined build (ID-only probe + fixes) raw 504,556 B / signed 504,706 B
+  digest `2f9510fe…013f` uploaded 42.8 s; executed ID probe (logs below).
+- Then UID-enabled probe build raw **505,496 B** / signed **505,646 B**,
+  `imgtool verify` OK digest
+  `d397f617bd50924dcde3b5ab411882db5d5537209051b968e95a257c4f6e60cb`;
+  flashed through unchanged loader `2FE3:0110` in 43.0 s, re-enumerated USB
+  `2FE3:0113` “Pendant Moment”; artifact preserved
+  `build/moment-fw/moment.signed.bin`. Loader unchanged `fee2b4dc…d010`.
 
 ```text
 $ nandprobe
-NANDPROBE_BEGIN mode=read_only cmd=0x9F only; no erase/program/feature-write/array-read; one-shot
+NANDPROBE_BEGIN mode=read_only id=0x9F unique_id_otp; no array erase/program/load/write; feature B0 restored+verified; one-shot
 NANDPROBE cs=0 pin=P1.13 rc=0 id=00 00 00 00 consistent=1 matched_micron_2c35=0
 NANDPROBE cs=1 pin=P1.15 rc=0 id=00 00 2c 35 consistent=1 matched_micron_2c35=1
 NANDPROBE cs=2 pin=P1.11 rc=0 id=00 00 00 00 consistent=1 matched_micron_2c35=0
 NANDPROBE cs=3 pin=P1.12 rc=0 id=00 00 2c 35 consistent=1 matched_micron_2c35=1
-NANDPROBE_DONE rc=0 entered_bus=1 stopped=1 aux_high=1 bus_released=1 one_shot=1
+NANDPROBE_UID cs=1 pin=P1.15 rc=0 copy=0 restored=1 uid=665793926269a003ff00ff00ff00ff00
+NANDPROBE_UID cs=3 pin=P1.12 rc=0 copy=0 restored=1 uid=66579312226aa063ff00ff00ff00ff00
+NANDPROBE_DONE rc=0 entered_bus=1 stopped=1 aux_high=1 bus_released=1 unique_distinct_cs1_cs3=1 one_shot=1
+$ state → capture=IDLE storage=IDLE power=BATTERY_OK ux=OFF ...
+$ hwprobe → button P1.05 ready=1 pressed=0 active_low=1; rgb pwm0_ready=1
+$ netstatus → net ipc magic=0x4e455431 (NET1) count=33
 ```
 
 - Result: **CS1 P1.15 (chip 02) and CS3 P1.12 (chip 04) both respond
-  consistently with Micron `2C35`**; CS0 P1.13 / CS2 P1.11 return all-zero
-  (no matching ID), matching stock chip 02/04 good vs 01/03 failed pattern.
-  Teardown clean (`stopped=1 aux_high=1 bus_released=1`), app stayed healthy
-  (`hwprobe` button/RGB ok, state IDLE, `netstatus NET1`).
-- Hardware log: `build/moment-fw/nandprobe-hardware-2026-12-18.log`.
-- **Important caveat:** two responding CS pins prove two addressable ID responses,
-  not yet whether they are two independent 512 MiB dies/chips or aliases; raw
-  read-only backup/unique-content comparison is needed next.
-- Remaining before any scratch write/erase: owner-approved raw read-only backup
-  of CS1 and CS3 with capacity/distinctness check, own raw driver + range guard
-  `[SCRATCH_BASE,+LEN)` only, then single-block test. No NAND erase/program has
-  been issued; loader untouched.
+  consistently with Micron `2C35`**; CS0 P1.13 / CS2 P1.11 return all-zero,
+  matching stock chip 02/04 good vs 01/03 failed pattern.
+- **Unique-content check passed:** both UID pages yielded valid complement
+  copies (`0x04/0x00` first bytes; XOR of first/second 16 bytes = all FF) with
+  **different unique IDs** (`unique_distinct_cs1_cs3=1`), so CS1 and CS3 are two
+  distinct addressable 512 MiB Micron devices (not aliases); each ID `2C35` is
+  4 Gbit/512 MiB per datasheet, giving two distinct good dies accessible
+  (raw capacity check still needs array backup/ownership before writes).
+- Feature register restored and readback-verified on both (`restored=1`); no
+  array erase/program/load/write issued; teardown clean
+  (`stopped=1 aux_high=1 bus_released=1`), app healthy and idle.
+- Raw logs: `build/moment-fw/nandprobe-hardware-2026-12-18.log` (ID-only build),
+  `build/moment-fw/nandprobe-uid-hardware-2026-12-18.log` (UID build).
+- Remaining before any scratch erase/program: read-only raw array backup (full
+  512 MiB dies need a faster binary USB bulk path than shell hex; sample
+  metadata/page backup + host verifier can precede full dump), bounded raw
+  driver with range guard `[SCRATCH_BASE,+LEN)` only, then single-block scratch
+  test. No NAND erase/program has been issued; loader untouched.

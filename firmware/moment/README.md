@@ -34,9 +34,10 @@ audio/Wi-Fi/BLE stacks yet and without touching the loader.
 - Native capture path: nRF PDM DMIC + Opus 1.6.1 fixed-point CELT on-device
   (24 kbit/s, 60 B/20 ms, 2 s segments, 7,160 B sealed stored per segment);
   plaintext is RAM-only and never committed as plaintext. Current footprint:
-  504,556 B raw / 504,706 B signed / 60.99% flash, 317,916 B RAM / 70.56%;
-  board storage overlay adds 8 KiB `pendant_marks` (nRF70 patch region reduced
-  to 0x16000; unused by this profile); artifact `build/moment-fw/moment.signed.bin`;
+  505,496 B raw / 505,646 B signed, `imgtool verify` OK digest
+  `d397f617…e60cb`; board storage overlay adds 8 KiB `pendant_marks` (nRF70
+  patch region reduced to 0x16000; unused by this profile); artifact
+  `build/moment-fw/moment.signed.bin`;
   evidence `docs/evidence/firmware-moment-audio-2026-12-18.md`,
   `docs/evidence/star-markers-and-bench-2026-12-18.md`,
   `docs/evidence/nand-readonly-probe-2026-12-18.md`.

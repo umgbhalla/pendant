@@ -117,18 +117,21 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       480 blocks/120 MiB, 12 h = 720 blocks/180 MiB) —
       `docs/evidence/nand-ring-sim-2026-12-18.md`; integrated into host
       digital-twin simulator. RePendant pin map resolved and one-shot
-      **read-only `nandprobe`** built offline and **executed on hardware**
+      **read-only `nandprobe` + unique-ID check** executed on hardware
       (`docs/evidence/nand-readonly-probe-2026-12-18.md`): CS1 P1.15 and CS3
-      P1.12 both consistently return Micron `00 00 2c 35`; CS0 P1.13 / CS2 P1.11
-      return zeros; teardown `stopped=1 aux_high=1 bus_released=1`, app healthy,
-      no erase/program issued. Latest combined moment build (probe + simulator
-      fixes) raw 504,556 B / signed 504,706 B (60.99% flash / 70.56% RAM), digest
-      `2f9510fe…013f`; flashed via unchanged loader 42.8 s, preserved
+      P1.12 both return Micron `00 00 2c 35`; CS0 P1.13 / CS2 P1.11 return
+      zeros. Unique-ID OTP pages read on both: valid complement copies with
+      **distinct UIDs** (`unique_distinct_cs1_cs3=1`), feature B0 restored and
+      readback-verified on both (`restored=1`), teardown `stopped=1 aux_high=1
+      bus_released=1`, app healthy/idle. Latest UID-probe moment build raw
+      505,496 B / signed 505,646 B, digest
+      `d397f617bd50924dcde3b5ab411882db5d5537209051b968e95a257c4f6e60cb`,
+      flashed via unchanged loader 43.0 s, preserved
       `build/moment-fw/moment.signed.bin`. Web/local hardware research persisted
-      in `docs/hardware-research-2026-12-18.md`. Next: owner-approved raw
-      read-only backup/unique-content + capacity check of CS1/CS3, then raw
-      driver with range guard, then single-block scratch write test; no scratch
-      erase/program until then.
+      in `docs/hardware-research-2026-12-18.md`. Next: read-only raw array
+      backup (selected pages/host verifier first; full 2×512 MiB needs faster
+      binary USB path), bounded raw driver with range guard, then single-block
+      scratch write test; no scratch erase/program until then.
 - [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
       captures real native PDM→Opus CELT (24 kbit/s, 2 s segments), seals each
       segment in RAM via HPKE before committing only encrypted containers;
