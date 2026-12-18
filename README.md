@@ -25,7 +25,7 @@ final pendant app:  824,588 B signed / 824,436 B raw   imgtool verify OK
 loader:             53,672 B  sha256 fee2b4dc…d010     unchanged
 http://device:      /dev/cu.usbmodem1101 · CEEC651DF709FDA6 (renumbers on boot)
 USB:                app 2FE3:0111 “Pendant Own App” · recovery 2FE3:0110
-power build:        264,943 B signed · 2FE3:0112 “Pendant Power Monitor” · BLE LED control + telemetry
+power build:        264,943 B signed · 2FE3:0112 “Pendant Power Monitor” · BLE :58 · LED control + telemetry
 ```
 
 - Goal tracker: [`GOAL.md`](GOAL.md)
@@ -33,6 +33,7 @@ power build:        264,943 B signed · 2FE3:0112 “Pendant Power Monitor” ·
 - Evidence index: [`docs/evidence/README.md`](docs/evidence/README.md)
 - Architecture, apps, OTA & roadmap: [`docs/architecture-and-roadmap-2026-12-18.md`](docs/architecture-and-roadmap-2026-12-18.md)
 - Swarm synthesis (product thesis, UX pins, host PLP/1, OTA shim, power plan): [`docs/swarm-synthesis-2026-12-18.md`](docs/swarm-synthesis-2026-12-18.md)
+- Host quick wins (pendantctl, MQTT/HA, live USB mic, memo transcript, baseline): [`docs/evidence/host-quickwins-2026-12-18.md`](docs/evidence/host-quickwins-2026-12-18.md)
 - Build/flash/test runbook: [`REPRODUCE.md`](REPRODUCE.md)
 
 ## Internal flash (1 MiB)
@@ -76,21 +77,23 @@ running app ──recovery──▶ loader CDC 2FE3:0110 ──signed image─�
 | USB proto | live `RealTimeAudioData`; stored `StorageBufferMsg`/`FlashPage`; libopus decode | `device-audio-stream-protobuf`, `device-audio-flashpage-sync` |
 | Wi-Fi | nRF7002 probe; RPU patch persist; real scans; WPA2 association + DHCP + UDP echo | `device-wifi-nrf7002-*`, `device-wifi-sta-udp` |
 | BLE | stock UUIDs `632de001/2/3`; MTU 247; stock envelope; batch/live audio; reboot | `device-ble-gatt-nrf5340`, `device-ble-proto-audio` |
-| Power probe | clean BLE-only build; BQ27427 battery/CPU telemetry; cool idle baseline | `device-power-telemetry-2026-12-18` |
+| Power probe | clean BLE-only build; BQ27427 battery/CPU telemetry; RGB LED + BLE control; cool idle baseline + LED A/B | `device-power-telemetry-2026-12-18` |
+| Host quick wins | `pendantctl` JSON/watch/RPC; MQTT/HA BLE bridge; live USB mic bridge; memo Ogg/WAV + local transcript; power baseline gate | `host-quickwins-2026-12-18` |
 
 ## Two firmware builds on the same loader
 
 ```text
-full pendant app  (2FE3:0111)         power monitor app  (2FE3:0112)
-  audio · HPKE · BLE · Wi-Fi STA        BLE-only · BQ27427 · CPU load ·
-  stock protobuf transports             net heartbeat · 1 s advertising
-  app slot 99.66% flash                 app slot 31.54% flash
+full pendant app  (2FE3:0111, BLE :56)   power monitor app  (2FE3:0112, BLE :58)
+  audio · HPKE · BLE · Wi-Fi STA           BLE-only · BQ27427 · CPU load ·
+  stock protobuf transports                 net heartbeat · RGB LED control
+  app slot 99.66% flash (frozen reference)  32.01% flash · 38.57% RAM
 ```
 
 Both are signed with the same local EC-P256 key and flash through the same loader
 recovery path. The power monitor was built to isolate heat/current causes:
 charging drew ~88 mA at ~33–34 °C; on battery idle CPU load was 0–0.1% and
-temperature fell toward room temperature.
+temperature fell toward room temperature. Controlled off→green→off A/B showed no
+measurable green-LED battery-slope increase beyond noise (CPU ≤0.1%).
 
 ## Current shell commands
 
@@ -98,8 +101,8 @@ temperature fell toward room temperature.
 `micaudio`, `micaudio_opus`, `micsegment`, `micstream`, `micsync`, `wlanpatch`,
 `wlanscan`, `wlansta`, `wlanstatus`, `wlanudp`, `blestatus`, `blesend`, `bleadv`.
 
-**Power monitor:** `battery [read]`, `telemetry`, `blestatus`, `bleadv`,
-`recovery`, `reboot`, `netstatus`, `netupdate`.
+**Power monitor:** `battery [read]`, `telemetry`, `led [r g b|off]`,
+`blestatus`, `bleadv`, `recovery`, `reboot`, `netstatus`, `netupdate`.
 
 ```sh
 .venv/bin/python - <<'PY'
@@ -168,11 +171,16 @@ reboot regression steps.
 
 ## Current device state
 
-- Device runs the **Pendant Power Monitor** build on battery when unplugged
-  (BLE address `F6:CE:36:12:34:58`, USB `2FE3:0112` when connected; BLE LED
-  control `632de012` + telemetry verified).
-- The full pendant app remains in `build/custom-fw/build/src/zephyr/zephyr.signed.bin`
-  and can be restored through loader recovery at any time.
+- Device currently runs the **full Pendant Own App** (restored via loader
+  recovery for quick-win audio tests; BLE `F6:CE:36:12:34:56`, USB `2FE3:0111`,
+  test segments seq=1..3 in flash). The power-monitor build remains at
+  `build/power-fw/build/src/zephyr/zephyr.signed.bin` (`2FE3:0112`, BLE
+  `F6:CE:36:12:34:58`, RGB LED/control + telemetry).
+- Both images flash through the unchanged loader recovery (`2FE3:0110`).
+- Next product work (per rebuilt `GOAL.md`): P0 tracked clean firmware
+  foundation, read-only pin/hardware truth probe, NAND scratch gate, then P1
+  Private Moment Loop MVP. A true macOS virtual-mic loopback driver is paused
+  by owner preference; use the USB live bridge/UDP/FIFO/CoreAudio path.
 - Optional hardening: Wi-Fi credential persistence, BLE SMP bonding/encryption,
-  recipient-key enrollment UX, in-field OTA staging/apply, LED/button/haptic/IMU
+  recipient-key enrollment UX, in-field OTA staging/apply, button/haptic/IMU
   drivers, and clean modular feature profiles.

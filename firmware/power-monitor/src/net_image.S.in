@@ -1,0 +1,8 @@
+.syntax unified
+.section .rodata.net_image, "a", %progbits
+.balign 4
+.global net_image_start
+.global net_image_end
+net_image_start:
+.incbin "@PENDANT_NET_IMAGE_BIN@"
+net_image_end:

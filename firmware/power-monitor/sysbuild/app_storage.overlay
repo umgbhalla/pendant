@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * App-only partition split:
+ *   app slot0  [0x014000, 0x0DE000) 0xCA000 (max 827,392 B; loader accepts
+ *              app images up to 0xEC000 from 0x14000)
+ *   audio      [0x0DE000, 0x0E8000) 0x0A000 (5 x 8 KiB durable OPNDOP1 slots)
+ *   nRF70 FW   [0x0E8000, 0x100000) 0x18000 (96 KiB system-mode RPU patch,
+ *              loaded in 4 KiB chunks via nrf70_fw_ext EXT_FLASH_STORE)
+ * The loader's own partition map is untouched; the flashed loader continues
+ * to accept app images written at 0x14000.
+ */
+&slot0_partition {
+	reg = <0x00014000 0x000ca000>;
+};
+
+&flash0 {
+	partitions {
+		pendant_storage: partition@de000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0x000de000 0x0000a000>;
+		};
+
+		nrf70_wifi_fw_partition: nrf70_fw_partition: partition@e8000 {
+			compatible = "zephyr,mapped-partition";
+			label = "nrf70_fw_patch";
+			reg = <0x000e8000 0x00018000>;
+		};
+	};
+};

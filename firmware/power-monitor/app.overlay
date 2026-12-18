@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Shared app/loader overlay: recovery button, boot-mode byte, and USB CDC ACM
+ * console. App and loader both expose the same USB CDC node; the app uses a
+ * distinct VID/PID/product string and an interactive shell for observability.
+ */
+/ {
+	chosen {
+		zephyr,boot-mode = &boot_mode0;
+		zephyr,console = &cdc_acm_uart0;
+		zephyr,shell-uart = &cdc_acm_uart0;
+	};
+	aliases {
+		mcuboot-button0 = &pendant_button;
+	};
+};
+
+&gpregret1 {
+	status = "okay";
+	boot_mode0: boot_mode@0 {
+		compatible = "zephyr,retention";
+		status = "okay";
+		reg = <0x0 0x1>;
+	};
+};
+
+zephyr_udc0: &usbd {
+	status = "okay";
+	cdc_acm_uart0: cdc_acm_uart0 {
+		compatible = "zephyr,cdc-acm-uart";
+	};
+};
