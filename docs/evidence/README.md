@@ -1,0 +1,43 @@
+# Hardware evidence index (2026-12-18)
+
+Every document here records a hardware-verified milestone or a captured
+read-only baseline on the owner's Limitless Pendant. Raw binaries, dumps, and
+build logs remain in gitignored `dumps/` / `build/` (never publish vendor
+binaries). The live goal tracker is `../../GOAL.md`; complete closeout summary is
+`../project-summary-2026-12-18.md`.
+
+| # | Evidence document | Status | Hardware result / scope |
+|---|---|---|---|
+| 1 | `device-baseline-2026-12-17.md` | baseline | stock fw 1.1.5 read-only memory/config/shell baseline |
+| 2 | `device-register-snapshot-2026-12-18.md` | baseline | VTOR/SPU/EXTDOMAIN/FLASHREGION/RAMREGION snapshot |
+| 3 | `device-owned-2026-12-18.md` | **ACHIEVED** | pre-lock loader rewrite executed; own loader + signed app boot; `2FE3:0111` shell |
+| 4 | `device-recovery-state-2026-12-18.md` | note | hardware recovery-state observations |
+| 5 | `device-recovery-trigger-2026-12-18.md` | **DONE** | shell `recovery` → GPREGRET → loader CDC `2FE3:0110` → signed app upload/reset |
+| 6 | `device-net-core-owned-2026-12-18.md` | **DONE** | own B0N-signed net-core app; PCD update + `NET1` heartbeat; earlier minimal heartbeat net image |
+| 7 | `device-local-audio-2026-12-18.md` | **DONE** | local PDM capture (pins/clock/rail safe sequence); nonzero samples/RMS |
+| 8 | `device-audio-opus-2026-12-18.md` | **DONE** | Opus 1.6.1 fixed-point CELT low-delay encode; host libopus decode/hash |
+| 9 | `device-audio-segment-store-2026-12-18.md` | **DONE** | OPNDOP1 framing + durable internal-flash store + CRC/readback + reboot persistence (historical layout sizes noted there) |
+| 10 | `device-audio-hpke-encryption-2026-12-18.md` | **DONE** | RFC 9180 P-256/HKDF-SHA256/AES-256-GCM sealing; `OPNDES1` kind=2; reboot persistence; host open exact payload |
+| 11 | `device-audio-stream-protobuf-2026-12-18.md` | **DONE** | USB live `PendantAllMsg.real_time_audio_data`; 50/50 frames for 1000 ms; protobuf + libopus decode |
+| 12 | `device-audio-flashpage-sync-2026-12-18.md` | **DONE** | USB `StorageBufferMsg`/`FlashPage` sync; generated bindings + packet match + libopus decode |
+| 13 | `device-wifi-nrf7002-probe-2026-12-18.md` | **DONE** | nRF7002 power/QSPI/RPU wake + register probe matching defaults; clean power-off |
+| 14 | `device-wifi-nrf7002-scan-2026-12-18.md` | **DONE** | scan-only `nrf_wifi` + `scan_only/nrf70.bin` patch; real 2.4/5 GHz BSSes |
+| 15 | `device-wifi-nrf7002-sta-2026-12-18.md` | **DONE** | full system/STA + WPA2 supplicant + 96 KiB internal RPU patch partition; system-mode scan/patch persistence (early STA blocker doc, superseded by #16) |
+| 16 | `device-wifi-sta-udp-2026-12-18.md` | **DONE** | final required transport: WPA2 STA association + DHCPv4 `192.168.1.36` + bidirectional IPv4/UDP echo + final cold-reboot & BLE regression |
+| 17 | `device-ble-gatt-nrf5340-2026-12-18.md` | **DONE** | own net-core HCI controller built/signed/embedded/PCD-recovered; GATT stock UUIDs/name/address/MTU 247; bleak write/notify/reconnect/reboot (initial echo transport superseded by #18) |
+| 18 | `device-ble-proto-audio-2026-12-18.md` | **DONE** | stock `BLEMessageFromNative/PendantToNative` envelope; batch `StorageBufferMsg` + live `RealTimeAudioData`; 2-fragment command reassembly; stop + reboot verified |
+| 19 | `adversarial-idle-frame-verify-2026-12-18/` | offline proof | independent zcbor idle-frame exploit verification artifacts |
+
+## Final app / device reference
+
+- Final signed app: **824,588 B**, raw **824,436 B**, `imgtool verify` OK
+  (digest `b81f5a5c…1105`), uploaded via loader recovery in 69.8 s.
+- Loader unchanged: 53,672 B sha256 `fee2b4dc…d010`.
+- Final layout: loader `0x0..0x14000`, app `0x14000..0xDE000`, audio `0xDE000..0xE8000`
+  (5 × 8 KiB), nRF70 patch `0xE8000..0x100000` (96 KiB).
+- Footprint: FLASH 824,436 / 827,226 B (99.66%, 2,790 B free); RAM 448,544 /
+  450,560 B (99.55%, 2,016 B free).
+- Hardware logs (gitignored): `build/custom-fw/*2026-12-18.log` and
+  `build/custom-ble-net/b0n-verify.log`.
+- Complete closeout summary: `../project-summary-2026-12-18.md`; runbook:
+  `../../REPRODUCE.md`; top-level overview: `../../README.md`.

@@ -2,6 +2,12 @@
 
 Owner's device. Goal: understand the stock firmware end to end, then run our own firmware (local-only, no cloud).
 
+## Current owned state (2026-12-18) — supersedes stock-only notes below for the running device
+- **All win states achieved:** our loader/trust root, signed app, B0N-signed net-core HCI controller, local audio pipeline, BLE GATT + stock audio protobufs, nRF7002 full system/STA + WPA2 association + DHCPv4 + UDP echo all hardware-verified. See `README.md`, `GOAL.md`, `docs/project-summary-2026-12-18.md`, `docs/evidence/README.md`, and `REPRODUCE.md`.
+- Running device: final signed app `824,588 B` (raw `824,436 B`, `imgtool verify` OK) at `/dev/cu.usbmodem1101` (serial `CEEC651DF709FDA6`), USB `2FE3:0111` “Pendant Own App”; loader unchanged `53,672 B` sha256 `fee2b4dc…d010`; loader recovery USB `2FE3:0110` via shell `recovery`.
+- Current app shell commands are custom (`recovery`, `netstatus`, `netupdate`, `blestatus`, `bleadv`, `blesend`, `wlanpatch`, `wlanscan`, `wlansta`, `wlanstatus`, `wlanudp`, `micaudio`, `micaudio_opus`, `micsegment`, `micstream`, `micsync`, `kernel reboot cold`); generic `device`/`date`/`devmem`/thread shell commands were disabled to fit BLE. The stock shell/baseline notes below are historical RE context, not the live app.
+- Local source/build/key trees are gitignored under `build/custom-fw` and `build/custom-ble-net`; keys stay local. Final app is ~99.66% flash / ~99.55% RAM, so new features/variants need trimming or layout changes. No active subagent or hardware operation remains; all child research sessions are idle/finished.
+
 ## Stance (owner + Claude agree)
 - Owner bought it; reversing, dumping, re-keying and reflashing it is legitimate (right to repair, interoperability).
 - Vendor is winding down (Meta bought Limitless Dec 2025; sales ended, support only through 2026). Without RE the device is e-waste.

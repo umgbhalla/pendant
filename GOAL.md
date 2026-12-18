@@ -531,6 +531,13 @@ executed on the device over serial recovery. See
 ## Working files
 
 - Tracker: `GOAL.md` (this file)
+- Overview: `README.md`, `docs/project-summary-2026-12-18.md`,
+  `docs/evidence/README.md` (evidence index), `REPRODUCE.md` (current build/
+  flash/test/recovery runbook)
+- Closeout: all child research/subagent sessions are finished/idle with outputs
+  integrated into `docs/`; no active subagent or hardware operation remains.
+  Final app idle after cold-reboot regression: BLE disconnected/advertising,
+  Wi-Fi STA idle, no active audio stream or flash write; safe to unplug USB.
 - Ownership evidence: `docs/evidence/device-owned-2026-12-18.md`,
   `docs/evidence/device-recovery-trigger-2026-12-18.md`,
   `docs/evidence/device-net-core-owned-2026-12-18.md`,
