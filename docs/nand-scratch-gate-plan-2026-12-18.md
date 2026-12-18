@@ -88,9 +88,12 @@ and ≥12 h ring on measured good capacity.
   fault-injection harness in `firmware/tests/test_nand_ring.c` passes every
   erase/page/header/commit boundary, torn commit, corruption rejection, bad
   blocks and wrap eviction (`docs/evidence/nand-ring-sim-2026-12-18.md`).
-- **Next host-only:** extend simulation to 60 s/204 KB sealed-record geometry and
-  capacity accounting; prepare read-only NAND ID probe build plan with DTS pins
-  only (never guess IMU/NAND overlap pins).
+- **60 s record capacity done:** host harness verified 204,360 B sealed payload
+  = 51 pages (max 251,472 B/block), 8 h = 480 blocks/120 MiB, 12 h = 720
+  blocks/180 MiB + spare.
+- **Next:** finish 60-min capture bench (background running), then owner-approved
+  read-only NAND ID probe build using confirmed DTS pin map only (never guess
+  IMU/NAND overlap pins); raw backup before any scratch erase/program.
 - **Owner approvals needed before hardware NAND work:** (1) read-only NAND ID
   probe + raw backup on unit; (2) confirm NAND pin map (DTS/RePendant) before any
   probe; (3) accept own raw ring (vs vendor FTL) and first write/erase window;

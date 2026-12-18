@@ -112,10 +112,12 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       log-structured ring/FTL implemented in `firmware/common/storage/nand_ring.{h,c}`
       and simulated-NAND power-cut fault-injection harness passes (4 KiB × 64
       pages × 8 blocks; all erase/page/header/commit boundaries, torn commit,
-      corruption rejection, bad blocks, wrap eviction; plaintext flag rejected)
-      — `docs/evidence/nand-ring-sim-2026-12-18.md`. No hardware NAND
-      probe/write/erase done; owner approval still required before read-only ID
-      probe/raw backup/first erase-program.
+      corruption rejection, bad blocks, wrap eviction; plaintext flag rejected;
+      60 s record = 204,360 B sealed = 51 pages fits one 256 KiB block, 8 h =
+      480 blocks/120 MiB, 12 h = 720 blocks/180 MiB) —
+      `docs/evidence/nand-ring-sim-2026-12-18.md`. No hardware NAND
+      probe/write/erase done; device probe/readback still gated on confirmed
+      pin map and owner approval/bench completion.
 - [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
       now captures real native PDM→Opus CELT (24 kbit/s, 2 s segments) and seals
       each segment in RAM via HPKE before committing only encrypted containers;

@@ -412,6 +412,44 @@ static void test_torn_and_bad_ops(void)
 	printf("  torn commit rejected: ok\n");
 }
 
+static void test_60s_record_geometry(void)
+{
+	struct sim_nand sim;
+	struct cfg_hold h;
+	struct nand_ring ring;
+	struct nand_ring_record rec;
+	/* One 60 s segment at 24 kbit/s: 3000 CELT frames + 1 lookahead flush;
+	 * OPNDOP1 80 + 3001*68 = 204,148 B plaintext; OPNDES1 +209 B -> aligned
+	 * sealed stored payload 204,360 B = 51 pages of 4056 data bytes. */
+	const size_t sealed_len = 204360U;
+	uint8_t *p = malloc(sealed_len);
+	uint8_t *out = malloc(sealed_len);
+
+	CHECK(p != NULL && out != NULL);
+	if (p == NULL || out == NULL) {
+		free(p);
+		free(out);
+		return;
+	}
+	sim_init(&sim, true);
+	cfg_init(&h, &sim);
+	CHECK(nand_ring_open(&ring, &h.cfg) == 0);
+	fill_pattern(p, sealed_len, 99, 0);
+	CHECK(nand_ring_append(&ring, p, sealed_len, 777,
+			       NAND_RING_FLAG_SEALED, &rec) == 0);
+	CHECK(rec.payload_len == sealed_len && rec.page_count == 51U);
+	CHECK(rec.record_seq == 1U);
+	CHECK(nand_ring_read(&h.cfg, 1U, out, sealed_len, &rec) == 0 &&
+	      memcmp(out, p, sealed_len) == 0);
+	CHECK(ring.max_payload == 251472U); /* 62 payload pages * 4056 B */
+	printf("  60s geometry: sealed=%zu B pages=51 max_payload=%u B; "
+	       "8h=480 blocks (120 MiB), 12h=720 blocks (180 MiB) + spare\n",
+	       sealed_len, ring.max_payload);
+	free(p);
+	free(out);
+	sim_free(&sim);
+}
+
 int main(void)
 {
 	printf("NAND_RING_SIM geometry=4096x64 blocks=8 sealed-only power-cut harness\n");
@@ -419,11 +457,13 @@ int main(void)
 	test_torn_and_bad_ops();
 	test_power_cut_injection();
 	test_wrap_bad_blocks();
+	test_60s_record_geometry();
 	if (failures != 0) {
 		fprintf(stderr, "NAND_RING_SIM_FAILED failures=%d\n", failures);
 		return EXIT_FAILURE;
 	}
 	printf("NAND_RING_SIM_OK sealed_only=1 plaintext_never_committed=1 "
-	       "power_cut_all_boundaries=1 bad_blocks=1 wrap_eviction=1\n");
+	       "power_cut_all_boundaries=1 bad_blocks=1 wrap_eviction=1 "
+	       "record60s_51pages=1\n");
 	return EXIT_SUCCESS;
 }

@@ -44,7 +44,8 @@ NAND_RING_SIM geometry=4096x64 blocks=8 sealed-only power-cut harness
   torn commit rejected: ok
   power-cut injection (all erase/page/header/commit boundaries): ok
   wrap-around + 2 bad blocks + exact records: ok
-NAND_RING_SIM_OK sealed_only=1 plaintext_never_committed=1 power_cut_all_boundaries=1 bad_blocks=1 wrap_eviction=1
+  60s geometry: sealed=204360 B pages=51 max_payload=251472 B; 8h=480 blocks (120 MiB), 12h=720 blocks (180 MiB) + spare
+NAND_RING_SIM_OK sealed_only=1 plaintext_never_committed=1 power_cut_all_boundaries=1 bad_blocks=1 wrap_eviction=1 record60s_51pages=1
 ```
 
 Checks performed:
@@ -61,9 +62,12 @@ Checks performed:
   records 15..20 exact and readable, old evicted record gone, no writes ever
   attempted on bad blocks (`bad_ops=0`).
 
+- 60 s record geometry verified: OPNDOP1 60 s = 204,148 B plaintext → OPNDES1
+  sealed stored payload 204,360 B = 51 pages (4056 B data/page), fits one
+  256 KiB block (max payload 251,472 B across 62 payload pages); 8 h = 480
+  blocks / 120 MiB, 12 h = 720 blocks / 180 MiB + GC/bad-block spare.
+
 This completes the **host-only ring/FTL + fault-injection harness** portion of
-`docs/nand-scratch-gate-plan-2026-12-18.md`. Owner approval is still required
-before read-only NAND ID probe/raw backup/first erase-program, and before
-physical power-cut drills. Next safe host step: integrate sealed-record producer
-with this ring and extend simulation to 60 s/204 KB record geometry/capacity
-accounting.
+`docs/nand-scratch-gate-plan-2026-12-18.md` including 60 s record geometry and
+capacity accounting. Owner approval is still required before read-only NAND ID
+probe/raw backup/first erase-program, and before physical power-cut drills.
