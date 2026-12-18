@@ -9,12 +9,14 @@ audio/Wi-Fi/BLE stacks yet and without touching the loader.
 - `hwprobe` — read-only hardware truth: button `P1.05` (input + pull-up,
   active-low, logical pressed state), RGB PWM0 readiness/current RGB, and
   explicitly unverified IMU/NAND/haptic (no guessed pins driven).
-- `nandprobe` — one-shot **read-only** NAND ID probe (SPIM4 P1.08/09/10, aux
-  P1.07 high-only, CS {P1.13,P1.15,P1.11,P1.12}; 0x9F READ ID ×3 per CS only;
-  no write/erase/program opcodes; one-shot latch; bounded SPIM4 STOP/teardown).
-  Flashed latest combined build; read-only hardware result: CS1 P1.15 + CS3 P1.12
-  match Micron `00 00 2c 35`, CS0/CS2 return zeros; teardown stopped/aux_high/
-  bus_released all 1; no erase/program issued.
+- `nandprobe` — one-shot **read-only** NAND probe (SPIM4 P1.08/09/10, aux
+  P1.07 high-only, CS {P1.13,P1.15,P1.11,P1.12}; READ ID 0x9F ×3 per CS +
+  unique-ID OTP page with feature B0 temporary switch restored/verified; no
+  array erase/program/load/write opcodes; one-shot latch; bounded SPIM4
+  STOP/teardown). Hardware result: CS1 P1.15 + CS3 P1.12 match Micron
+  `00 00 2c 35`, CS0/CS2 zeros; unique IDs valid and **distinct** between
+  CS1/CS3 (`unique_distinct_cs1_cs3=1`), `restored=1` both; teardown
+  stopped/aux_high/bus_released all 1; no array erase/program issued.
 - `state` — capture/storage/power/UX FSM states, stars/sessions, dropped/
   committed counts, plaintext/sealed/plaintext_committed invariants, policy flags.
 - `fsm` — `fsm tap|hold|fault|recover` for capture/UX path; a real capture worker
