@@ -1,176 +1,154 @@
 # pendant
 
 Reverse engineering the Limitless Pendant (nRF5340 + nRF7002, Zephyr) and
-building owner-controlled, local-only firmware. Private repository; see
+building owner-controlled, local-first firmware. Private repository; see
 `CLAUDE.md`, `GOAL.md`, and `docs/`.
 
-## Current status — WIN STATE 3 ACHIEVED (2026-12-18)
+## Status — WIN STATE 3 ACHIEVED (2026-12-18)
 
-The device runs our own signed firmware persistently, with our own loader/trust
-root, our own net-core image, local audio pipeline, BLE GATT + stock audio
-protobufs, and nRF7002 full system/STA + WPA2 association + DHCPv4 + UDP
-transport. No SWD probe, flashing adapter, glitcher, or PCB/voltage mods were
-used.
+The device runs our own signed firmware persistently with our loader/trust root,
+our net-core image, local audio, BLE GATT + stock audio protobufs, and nRF7002
+Wi-Fi STA/DHCP/UDP. No SWD probe, flashing adapter, glitcher, or PCB/voltage
+modification was used.
 
 ```text
-1. Persistent custom app-core control              [✓ ACHIEVED]
-2. Own loader / trust root                         [✓ ACHIEVED]
-3. Own rest of device: net/audio/BLE/Wi-Fi         [✓ ACHIEVED]
-
-Final app:  824,588 B signed / 824,436 B raw  ·  imgtool verify OK
-Loader:     53,672 B unchanged (sha256 fee2b4dc…d010)
-Flash:      824,436 / 827,226 B (99.66%, 2,790 B free)
-RAM:        448,544 / 450,560 B (99.55%, 2,016 B free)
-Device:     /dev/cu.usbmodem1101 · serial CEEC651DF709FDA6
-USB:        app 2FE3:0111 “Pendant Own App” · recovery 2FE3:0110
+stock serial recovery
+  └─ zcbor idle-frame exploit ──▶ our loader (EC-P256 trust root) ──▶ our app
+                                                                        │
+                        ┌───────────────────────────────────────────────┘
+                        ▼
+   recovery · USB shell · BLE GATT · Wi-Fi STA · audio/Opus · flash · HPKE
 ```
 
-Full details: `GOAL.md` (goal tracker) and
-`docs/project-summary-2026-12-18.md` (complete work summary).
-Evidence index: `docs/evidence/README.md`.
-Build/flash/test runbook: `REPRODUCE.md`.
+```text
+final pendant app:  824,588 B signed / 824,436 B raw   imgtool verify OK
+loader:             53,672 B  sha256 fee2b4dc…d010     unchanged
+http://device:      /dev/cu.usbmodem1101 · CEEC651DF709FDA6 (renumbers on boot)
+USB:                app 2FE3:0111 “Pendant Own App” · recovery 2FE3:0110
+power build:        261,047 B signed · 2FE3:0112 “Pendant Power Monitor”
+```
 
-## Device and ownership
+- Goal tracker: [`GOAL.md`](GOAL.md)
+- Complete work summary: [`docs/project-summary-2026-12-18.md`](docs/project-summary-2026-12-18.md)
+- Evidence index: [`docs/evidence/README.md`](docs/evidence/README.md)
+- Architecture, apps, OTA & roadmap: [`docs/architecture-and-roadmap-2026-12-18.md`](docs/architecture-and-roadmap-2026-12-18.md)
+- Build/flash/test runbook: [`REPRODUCE.md`](REPRODUCE.md)
 
-- **Hardware**: Limitless Pendant desk unit, nRF5340 app + net cores, nRF7002
-  Wi-Fi, PDM microphone, SPI NAND, bq27427 fuel gauge @0x55, lsm6dsm IMU @0x6a.
-- **Stock baseline**: firmware 1.1.5 (`0e21a768aec0`), Zephyr 3.5.99 / NCS
-  `3758bcbfa5cd`, MCUboot; original app 522,924 B.
-- **Ownership path**: software-only pre-lock exploit:
-  `zcbor recursion → idle exception-frame hijack → SRAM shellcode → NVMC loader
-  rewrite`, proven offline then executed over USB serial recovery.
-- **Trust root**: our overwrite-only single-slot MCUboot loader at
-  `0x0–0x13FFF`, built with our local EC-P256 key; validates and boots our
-  signed app at `0x14000`.
-- **Net core**: our B0N-signed HCI IPC controller (built from NCS `hci_ipc`,
-  raw 126,068 B / signed 126,244 B) embedded in the app and auto-flashed via
-  stock B0N PCD when the `NET1` heartbeat is missing. Offline B0N emulator and
-  on-device recovery verified.
-- **Recovery**: app shell `recovery` sets nRF GPREGRET boot mode and resets into
-  our loader CDC recovery `2FE3:0110`; `upload_app.py` writes a signed app to
-  the app slot and resets. Any signed app variant can be tested and the known-good
-  app restored without hardware debuggers.
-
-## Final internal-flash layout (1 MiB)
+## Internal flash (1 MiB)
 
 ```text
-0x00000 ┌────────────────────────────────────────────┐
-        │ Loader (our MCUboot, 53,672 B / 80 KiB)    │ 0x0..0x13FFF
-0x14000 ├────────────────────────────────────────────┤
-        │ App slot (own app + embedded 126 KiB BLE   │ 0x14000..0xDDFFF
-        │ controller; raw 824,436 B, signed 824,588 B)│ 0xCA000 = 827,392 B span
-0xDE000 ├────────────────────────────────────────────┤
-        │ Audio segment store: 5 × 8 KiB slots       │ 0xDE000..0xE7FFF
-        │ (64-B CRC commit header + 8,128-B payload) │
-0xE8000 ├────────────────────────────────────────────┤
-        │ nRF7002 RPU patch partition (96 KiB)       │ 0xE8000..0xFFFFF
-        │ holds 87,522 B system-mode nrf70.bin       │
-0x100000└────────────────────────────────────────────┘
+0x00000  loader             80 KiB   our MCUboot · EC-P256 verifies app
+0x14000  app slot          808 KiB   own app + embedded 126 KiB BLE controller
+0xDE000  audio store        40 KiB   5 × 8 KiB OPNDOP1 slots
+0xE8000  nRF70 RPU patch    96 KiB   87,522 B system-mode nRF70.bin
+0x100000
 ```
 
 The RPU patch is never embedded in the app; `build/custom-fw/upload_wlan_patch.py`
 writes it over the USB shell with on-device CRC verification.
 
-## Implemented subsystems (hardware-verified)
+## System map
 
-| Area | What works | Key evidence |
+```text
+PDM mic ──▶ Opus CELT ──▶ OPNDOP1 ──▶ flash slots ──▶ USB / BLE protobuf sync
+                                          │
+                                          └─▶ HPKE seal (OPNDES1, kind=2)
+
+BLE host ──HCI IPC──▶ net-core controller (126,244 B B0N-signed)
+nRF7002  ──QSPI─────▶ RPU patch 0xE8000..0x100000 ──▶ STA + WPA2 + DHCP/UDP
+
+running app ──recovery──▶ loader CDC 2FE3:0110 ──signed image──▶ app slot
+                                                                    │ reset
+                                                                    ▼
+                                                                 boots app
+```
+
+## Hardware-verified subsystems
+
+| Area | Verified capability | Evidence |
 |---|---|---|
-| Loader / recovery | App boots from flash; `recovery` → CDC `2FE3:0110`; signed app upload/reset/logs | `docs/evidence/device-owned-2026-12-18.md`, `device-recovery-trigger-2026-12-18.md` |
-| Net core | Own B0N-signed 126,244 B HCI controller; PCD auto-recovery; `NET1` heartbeat | `docs/evidence/device-net-core-owned-2026-12-18.md`, `device-ble-gatt-nrf5340-2026-12-18.md` |
-| PDM audio | `micaudio` captures 16 kHz mono PDM with safe rail/clock stop; real nonzero data verified | `docs/evidence/device-local-audio-2026-12-18.md` |
-| Opus | `micaudio_opus` fixed-point Opus 1.6.1 CELT low-delay, 16 kHz mono, 24 kbit/s CBR, 60-B packets, ~13.8 ms/frame | `docs/evidence/device-audio-opus-2026-12-18.md` |
-| Segment store | `micsegment` builds OPNDOP1 v1 segments + lookahead flush and stores them in 5 internal-flash slots with CRC/readback verification | `docs/evidence/device-audio-segment-store-2026-12-18.md` |
-| HPKE | `micsegment seal` seals segments with RFC 9180 base P-256/HKDF-SHA256/AES-256-GCM via PSA into OPNDES1 kind=2 records; host HPKE open matches payload | `docs/evidence/device-audio-hpke-encryption-2026-12-18.md` |
-| USB live stream | `micstream` emits stock `PendantAllMsg.real_time_audio_data` frames; generated protobuf + libopus decode verified | `docs/evidence/device-audio-stream-protobuf-2026-12-18.md` |
-| USB stored sync | `micsync` emits stock `PendantAllMsg.storage_buffer` / `StorageBufferMsg` / `FlashPage` pages | `docs/evidence/device-audio-flashpage-sync-2026-12-18.md` |
-| nRF7002 probe/patch | `wlanprobe` validates power/QSPI/RPU registers; `wlanpatch` upload/CRC/persist of 87,522 B system-mode patch | `docs/evidence/device-wifi-nrf7002-probe-2026-12-18.md`, `device-wifi-nrf7002-scan-2026-12-18.md` |
-| Wi-Fi scan/STA | Full `nrf_wifi` system/STA + WPA2-Personal supplicant; `wlanscan` real 2.4/5 GHz BSSes; `wlanstatus` | `docs/evidence/device-wifi-nrf7002-scan-2026-12-18.md`, `device-wifi-nrf7002-sta-2026-12-18.md` |
-| Wi-Fi WPA2/DHCP/UDP | `wlansta` state 9 (`WIFI_STATE_COMPLETED`), DHCPv4 IP `192.168.1.36`, `wlanudp` bidirectional host echo `sent=23 recv=28 rc=0` | `docs/evidence/device-wifi-sta-udp-2026-12-18.md` |
-| BLE GATT | Own net controller; stock UUIDs `632de001/2/3`; name `Pendant`; address `F6:CE:36:12:34:56`; MTU 247; write/notify | `docs/evidence/device-ble-gatt-nrf5340-2026-12-18.md` |
-| BLE stock audio | `BLEMessageFromNative/PendantToNative` envelope; `DownloadFlashPages` batch → `StorageBufferMsg`, live → `RealTimeAudioData`; clean stop | `docs/evidence/device-ble-proto-audio-2026-12-18.md` |
-| Reboot regression | Final app survives `kernel reboot cold`: NET1, RPU patch, Wi-Fi scan, stored seq1 audio + `micsync`, BLE batch/live | `docs/evidence/device-wifi-sta-udp-2026-12-18.md` |
+| Ownership | loader replacement, signed app boot, recovery trigger | `device-owned`, `device-recovery-trigger` |
+| Net core | own B0N-signed HCI controller, PCD auto-recovery, `NET1` heartbeat | `device-net-core-owned`, `device-ble-gatt-nrf5340` |
+| PDM / Opus | 16 kHz mono PDM capture; Opus 1.6.1 fixed-point CELT, 24 kbit/s, 60-B packets | `device-local-audio`, `device-audio-opus` |
+| Storage | OPNDOP1 durable 5-slot flash store; CRC/readback; reboot persistence | `device-audio-segment-store` |
+| HPKE | RFC 9180 P-256/HKDF-SHA256/AES-256-GCM sealing; host open exact payload | `device-audio-hpke-encryption` |
+| USB proto | live `RealTimeAudioData`; stored `StorageBufferMsg`/`FlashPage`; libopus decode | `device-audio-stream-protobuf`, `device-audio-flashpage-sync` |
+| Wi-Fi | nRF7002 probe; RPU patch persist; real scans; WPA2 association + DHCP + UDP echo | `device-wifi-nrf7002-*`, `device-wifi-sta-udp` |
+| BLE | stock UUIDs `632de001/2/3`; MTU 247; stock envelope; batch/live audio; reboot | `device-ble-gatt-nrf5340`, `device-ble-proto-audio` |
+| Power probe | clean BLE-only build; BQ27427 battery/CPU telemetry; cool idle baseline | `device-power-telemetry-2026-12-18` |
 
-## Current app shell commands
+## Two firmware builds on the same loader
 
-Custom commands retained in the final app (generic Zephyr `device`/`date`/
-`devmem`/thread shell commands were disabled to fit BLE):
+```text
+full pendant app  (2FE3:0111)         power monitor app  (2FE3:0112)
+  audio · HPKE · BLE · Wi-Fi STA        BLE-only · BQ27427 · CPU load ·
+  stock protobuf transports             net heartbeat · 1 s advertising
+  app slot 99.66% flash                 app slot 31.54% flash
+```
 
-- `recovery` — reboot into loader CDC recovery (`2FE3:0110`)
-- `kernel reboot cold` — cold reboot
-- `netstatus` — show `NET1` heartbeat / PCD / SPU EXTDOMAIN state
-- `netupdate` — reflash embedded own net-core image via PCD
-- `micaudio [ms]` — raw PDM capture diagnostic
-- `micaudio_opus [ms] [celt|voip] [dump]` — live PDM → Opus encode diagnostic
-- `micsegment [ms] | list | read <seq> [dump] | seal <seq> <pubkey_hex>` — OPNDOP1 store + HPKE sealing
-- `micstream [ms]` — live USB protobuf `RealTimeAudioData`
-- `micsync [seq]` — stored USB protobuf `StorageBufferMsg`/`FlashPage`
-- `wlanpatch info|erase|write <off> <hex>|crc <len>` — inspect/upload nRF7002 RPU patch partition
-- `wlanscan` — real nRF7002 scan
-- `wlansta <ssid> [psk]` — WPA2 STA connect + DHCPv4 (polls actual Wi-Fi state)
-- `wlanstatus` — STA state/SSID/channel/RSSI/security/IPv4
-- `wlanudp <ipv4> <port> <payload>` — UDP datagram + reply wait (3 s)
-- `blestatus` — BLE state/MTU/counters/envelope/stream counters
-- `blesend <text>` — raw notification on stock notify characteristic
-- `bleadv` — restart BLE connectable advertising
+Both are signed with the same local EC-P256 key and flash through the same loader
+recovery path. The power monitor was built to isolate heat/current causes:
+charging drew ~88 mA at ~33–34 °C; on battery idle CPU load was 0–0.1% and
+temperature fell toward room temperature.
 
-Example:
+## Current shell commands
+
+**Full app:** `recovery`, `kernel reboot cold`, `netstatus`, `netupdate`,
+`micaudio`, `micaudio_opus`, `micsegment`, `micstream`, `micsync`, `wlanpatch`,
+`wlanscan`, `wlansta`, `wlanstatus`, `wlanudp`, `blestatus`, `blesend`, `bleadv`.
+
+**Power monitor:** `battery [read]`, `telemetry`, `blestatus`, `bleadv`,
+`recovery`, `reboot`, `netstatus`, `netupdate`.
 
 ```sh
 .venv/bin/python - <<'PY'
-import sys
-sys.path.insert(0, 'tools/usb')
+import sys; sys.path.insert(0, 'tools/usb')
 from pendant_shell import PendantShell
-with PendantShell('/dev/cu.usbmodem1101') as s:
+with PendantShell('/dev/cu.usbmodem101') as s:
     print(s.cmd('blestatus'))
 PY
 ```
 
-Host verification tools (local, gitignored `build/custom-fw/`):
-
-- `build/custom-fw/upload_app.py` — signed app uploader via loader recovery
-- `build/custom-fw/upload_wlan_patch.py` — RPU patch uploader via `wlanpatch`
-- `build/custom-fw/ble-proto-bleak-test.py` — `bleak` stock BLE envelope/audio test
-- `build/custom-fw/udp_echo_test.py` — local UDP echo responder for `wlanudp`
-- Hardware logs: `build/custom-fw/*2026-12-18.log`
-
-## Build / flash / test
-
-See **`REPRODUCE.md`** for the exact current commands. Summary:
+Host log for power-monitor telemetry over BLE:
 
 ```sh
-# App build (NCS v3.4.0 toolchain)
+.venv/bin/python build/power-fw/ble_battery_log.py --seconds 180
+```
+
+## Build & flash
+
+```sh
+# app build (NCS v3.4.0 toolchain)
 PATH=/opt/nordic/ncs/toolchains/ccc010f809/bin:$PATH \
 ZEPHYR_BASE=/Users/zeus/ncs/v3.4.0/zephyr \
+ZEPHYR_TOOLCHAIN_VARIANT=zephyr \
+ZEPHYR_SDK_INSTALL_DIR=/opt/nordic/ncs/toolchains/ccc010f809/opt/zephyr-sdk \
 west build -b open_pendant/nrf5340/cpuapp --sysbuild \
   -s build/custom-fw/src -d build/custom-fw/build
 
-# Verify signature
 /opt/nordic/ncs/toolchains/ccc010f809/bin/python \
   /Users/zeus/ncs/v3.4.0/bootloader/mcuboot/scripts/imgtool.py verify \
   --key build/custom-fw/keys/custom-app-ec256.pem \
   build/custom-fw/build/src/zephyr/zephyr.signed.bin
 
-# Enter loader recovery from the app shell, then upload + reset
-# (send `recovery` through PendantShell, wait for 2FE3:0110)
+# enter loader recovery from the app shell, then upload + reset
 /opt/nordic/ncs/toolchains/ccc010f809/bin/python \
-  build/custom-fw/upload_app.py --port /dev/cu.usbmodem1101 --reset
+  build/custom-fw/upload_app.py --port /dev/cu.usbmodem101 --reset
 ```
 
-Source trees are local in `build/custom-fw/src` (app/shared overlays/config)
-and `build/custom-ble-net` (net-core HCI controller + signing artifacts). Keys
-are local under `build/custom-fw/keys` and `build/custom-net/keys` and are not
-committed. NCS vendor RPU firmware is local under `~/ncs/v3.4.0/...` and not
-committed.
+See [`REPRODUCE.md`](REPRODUCE.md) for full audio, Wi-Fi, BLE, net-core, and
+reboot regression steps.
 
-## Repository layout
+## Layout
 
-- `GOAL.md` — live goal tracker, win-state checklist, subsystem status
-- `docs/project-summary-2026-12-18.md` — complete closeout of work, architecture,
-  final artifacts, evidence map, dead ends, optional hardening
-- `docs/evidence/` — hardware evidence documents + index (`docs/evidence/README.md`)
-- `docs/` — reverse-engineering notes, protocol maps, audits, BLE/FW analysis
-- `REPRODUCE.md` — current build/flash/test/recovery runbook
-- `tools/usb/` — probe-free shell/BLE/ram-exec/payload tools
+- `GOAL.md` — win-state tracker and evidence links
+- `docs/architecture-and-roadmap-2026-12-18.md` — apps, integrations, feature
+  control, OTA design, unlocks and clean-firmware roadmap
+- `docs/project-summary-2026-12-18.md` — complete closeout of phase 2
+- `docs/evidence/` — per-milestone hardware logs and evidence index
+- `docs/` — protocol maps, audits, RE notes, design material
+- `REPRODUCE.md` — current build/flash/test runbook
+- `tools/usb/` — probe-free shell/BLE/RAM/exec/payload tools
 - `tools/audio/` — local FlashPage → WAV decoder
 - `sim/` — Renode pre-lock harnesses
 - `vendor/limitful` — vendored MIT local client engine
@@ -178,26 +156,20 @@ committed.
 
 ## Constraints
 
-- No hardware: no SWD probe, flashing adapter, glitcher, or PCB/voltage mods.
-- Local only: all RE, builds, emulators, fuzzers, and tooling run on this laptop;
-  no cloud/remote agents for this project.
-- One device client at a time: `PendantShell` serializes serial access; only the
-  main session operates hardware.
-- Destructive shell commands require explicit owner approval; dump/back up first.
-- Never publish vendor binaries/dumps: `refs/`, `dumps/`, `build/` stay
-  gitignored; the repository is private.
+- No SWD probe, flashing adapter, glitcher, or PCB/voltage modifications.
+- All RE, builds, emulators, fuzzers and tooling run locally on this laptop.
+- One device client at a time through `PendantShell`; only main session touches
+  hardware; destructive commands need explicit owner approval.
+- Never publish vendor binaries/dumps; `refs/`, `dumps/`, `build/` stay gitignored.
 - New subagents must use `opencode-go/deepseek-v4.1-flash` and never touch
   hardware.
 
-## Current device state / optional future work
+## Current device state
 
-- Device is currently booted on the final app after a cold reboot, BLE
-  advertising as `Pendant`, Wi-Fi STA idle (`state=0`; association/credentials
-  not persisted across reboot — run `wlansta` to reconnect).
-- Optional hardening (not required for win state 3): Wi-Fi credential
-  persistence, BLE SMP bonding/encryption, recipient-key enrollment UX,
-  HPKE→stock `EncryptedBytes` mapping, non-destructive `DeleteFlashPage` erase,
-  plus future app variants/debug tooling (e.g., USB/BLE HID keyboard, live host
-  UI, IMU/fuel-gauge drivers, profiling/power tuning).
-- All child subagent research sessions are finished/idle and their outputs are
-  integrated into `docs/` and `GOAL.md`; no active background subagent remains.
+- Device runs the **Pendant Power Monitor** build on battery when unplugged
+  (BLE address `F6:CE:36:12:34:57`, USB `2FE3:0112` when connected).
+- The full pendant app remains in `build/custom-fw/build/src/zephyr/zephyr.signed.bin`
+  and can be restored through loader recovery at any time.
+- Optional hardening: Wi-Fi credential persistence, BLE SMP bonding/encryption,
+  recipient-key enrollment UX, in-field OTA staging/apply, LED/button/haptic/IMU
+  drivers, and clean modular feature profiles.

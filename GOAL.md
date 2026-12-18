@@ -527,13 +527,33 @@ executed on the device over serial recovery. See
   app back as `2FE3:0111`; `recovery` command tested → loader; reset back → app.
   Evidence: `docs/evidence/device-recovery-trigger-2026-12-18.md`; uploader:
   `build/custom-fw/upload_app.py`.
+- **Power / heat diagnostics — clean BLE-only power-monitor build (2026-12-18):**
+  new gitignored clean build `build/power-fw/src` (C/Zephyr/NCS, no Wi-Fi/RPU
+  auto-start, no audio/Opus/HPKE, 1 s BLE advertising) implements read-only
+  BQ27427 sampling on I2C1 (SDA P1.06/SCL P1.14), Zephyr CPU_LOAD permille,
+  net-core heartbeat, standard Battery Service `0x180F/0x2A19` + custom
+  telemetry characteristic `632de010/632de011` (32-byte packet), and USB shell
+  (`battery`, `telemetry`, `blestatus`, `recovery`, `reboot`). Signed image
+  261,047 B raw 260,896 B (31.54% flash, 38.55% RAM), `imgtool verify` OK,
+  flashed and hardware-verified (`2FE3:0112` Pendant Power Monitor, BLE
+  `F6:CE:36:12:34:57`). USB charging: +88–89 mA, 4181–4188 mV, 33.4–33.8 °C,
+  CPU 0.0%. Battery-only 3 min: 4101→4093 mV, 29.75→26.95 °C, CPU 0–0.1%
+  (avg ~0.034%), net heartbeat steady 10 Hz, no errors. Full/current app heat
+  suspects: nRF7002 Wi-Fi auto-start + `CONFIG_NRF_WIFI_LOW_POWER=n`, WPA
+  supplicant, fast BLE advertising, USB charging. Evidence:
+  `docs/evidence/device-power-telemetry-2026-12-18.md`.
+- **Design roadmap:** `docs/architecture-and-roadmap-2026-12-18.md` covers apps,
+  integrations, feature control, OTA options with the fixed loader (USB recovery
+  vs RAM writer vs signed shim + dual-slot), clean modular C/Zephyr profiles,
+  power fixes, and remaining hardware unlocks; refreshed visual `README.md`.
 
 ## Working files
 
 - Tracker: `GOAL.md` (this file)
 - Overview: `README.md`, `docs/project-summary-2026-12-18.md`,
-  `docs/evidence/README.md` (evidence index), `REPRODUCE.md` (current build/
-  flash/test/recovery runbook)
+  `docs/architecture-and-roadmap-2026-12-18.md` (ideas/apps/integration/OTA/
+  feature-control/clean-firmware roadmap), `docs/evidence/README.md` (evidence
+  index), `REPRODUCE.md` (current build/flash/test/recovery runbook)
 - Closeout: all child research/subagent sessions are finished/idle with outputs
   integrated into `docs/`; no active subagent or hardware operation remains.
   Final app idle after cold-reboot regression: BLE disconnected/advertising,
