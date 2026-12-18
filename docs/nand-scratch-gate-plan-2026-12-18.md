@@ -83,10 +83,14 @@ and ≥12 h ring on measured good capacity.
 
 ## 5. Immediate safe next actions / owner approvals
 
-- **Host-only next:** implement ring/FTL + seal-before-commit logic and simulated
-  NAND fault-injection harness in `firmware/common/storage/`/host test (4 KiB
-  pages, 64-page blocks, bad blocks, cuts at every write/erase boundary); write
-  read-only NAND ID probe plan with DTS pins only.
+- **Host-only done (2026-12-18):** seal-only log-structured ring/FTL implemented
+  in `firmware/common/storage/nand_ring.{h,c}`; simulated-NAND power-cut
+  fault-injection harness in `firmware/tests/test_nand_ring.c` passes every
+  erase/page/header/commit boundary, torn commit, corruption rejection, bad
+  blocks and wrap eviction (`docs/evidence/nand-ring-sim-2026-12-18.md`).
+- **Next host-only:** extend simulation to 60 s/204 KB sealed-record geometry and
+  capacity accounting; prepare read-only NAND ID probe build plan with DTS pins
+  only (never guess IMU/NAND overlap pins).
 - **Owner approvals needed before hardware NAND work:** (1) read-only NAND ID
   probe + raw backup on unit; (2) confirm NAND pin map (DTS/RePendant) before any
   probe; (3) accept own raw ring (vs vendor FTL) and first write/erase window;

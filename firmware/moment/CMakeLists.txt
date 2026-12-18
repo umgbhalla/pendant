@@ -27,6 +27,7 @@ target_sources(app PRIVATE
   src/main.c
   src/hwprobe.c
   src/moment_audio.c
+  src/star_marks.c
   ${PENDANT_COMMON_STATE_SOURCES}
   "${CMAKE_CURRENT_BINARY_DIR}/net_image.S"
   ../power-monitor/src/net_update.c

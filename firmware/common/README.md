@@ -32,5 +32,7 @@ Host check: `firmware/tests/run_host_tests.sh` (compiles with `cc`, no device).
 Integration: `firmware/moment/` now wires these FSMs to real button/gauge/LED,
 native PDM→Opus capture, and RAM-seal-before-encrypted-commit storage. Reusable
 tracked firmware building blocks also live under `common/audio/` (DMIC + pinned
-Opus 1.6.1 fixed-point), `common/storage/` (OPNDOP1 slot store + OPNDES1 header),
-and `common/crypto/` (HPKE PSA sender). Auth/security remains minimal per owner.
+Opus 1.6.1 fixed-point), `common/storage/` (OPNDOP1 slot store + OPNDES1 header + host-tested seal-only
+`nand_ring` log-structured ring/FTL), and `common/crypto/` (HPKE PSA sender).
+Host NAND power-cut harness: `firmware/tests/run_nand_tests.sh` (simulated
+4096 B × 64-page blocks, no device access). Auth/security remains minimal per owner.

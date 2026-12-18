@@ -108,11 +108,14 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       Physical button press still untested (shell `fsm tap|hold` exercises the
       same event path). Evidence: `docs/evidence/firmware-moment-profile-2026-12-18.md`.
 - [~] **NAND scratch gate:** design + hardware test plan written
-      (`docs/nand-scratch-gate-plan-2026-12-18.md`: known/degraded-die facts,
-      own raw-range guardrails, ≥8 h/480-block math, seal-before-commit block
-      ordering, host/device power-cut matrix). No NAND probe/write/erase done
-      yet; owner approvals required before ID probe/backup/first erase-program.
-      Next host-only piece: ring/FTL + simulated-NAND fault-injection harness.
+      (`docs/nand-scratch-gate-plan-2026-12-18.md`); host-side seal-only
+      log-structured ring/FTL implemented in `firmware/common/storage/nand_ring.{h,c}`
+      and simulated-NAND power-cut fault-injection harness passes (4 KiB × 64
+      pages × 8 blocks; all erase/page/header/commit boundaries, torn commit,
+      corruption rejection, bad blocks, wrap eviction; plaintext flag rejected)
+      — `docs/evidence/nand-ring-sim-2026-12-18.md`. No hardware NAND
+      probe/write/erase done; owner approval still required before read-only ID
+      probe/raw backup/first erase-program.
 - [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
       now captures real native PDM→Opus CELT (24 kbit/s, 2 s segments) and seals
       each segment in RAM via HPKE before committing only encrypted containers;
@@ -122,8 +125,12 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       as USB `2FE3:0113`. Evidence:
       `docs/evidence/firmware-moment-audio-2026-12-18.md`. Native capture kept
       on-device (PDM DMIC + Opus fixed-point; no extra capture processing).
-      Remaining: ≥60 min continuous overrun bench, durable star markers in
-      sealed records, owner-key enrollment UX, NAND scratch gate.
+      Durable star markers now persist in dedicated 8 KiB `pendant_marks`
+      partition (`0xFE000..0x100000`) with CRC/readback and survive reboot
+      (`docs/evidence/star-markers-and-bench-2026-12-18.md`). 60-min continuous
+      bench running in background with 60 s stars + 300 s state polls (status
+      in that evidence doc; finalize after completion); remaining: owner-key
+      enrollment UX, NAND device gate.
 - [ ] **External energy/thermal baseline** and VBUS-aware USB policy; remove
       unconditional `usb_enable(NULL)` only after VBUS detection truth.
 - [x] **Shared behavior state-machine core:** tracked `firmware/common/` pure-C

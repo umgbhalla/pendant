@@ -19,14 +19,23 @@ audio/Wi-Fi/BLE stacks yet and without touching the loader.
   (host `tools/audio/sealed_read.py` HPKE-opens and decodes them locally).
 - `ownerkey [130-hex]` — show/set RAM-only HPKE recipient public key (lab default
   matches local host test key; private key never in firmware).
+- `marks list` — list durable star markers from the dedicated 8 KiB
+  `pendant_marks` partition (`0xFE000..0x100000`, CRC32/readback, survives
+  reboot); `fsm tap` during recording writes a marker with session/star/frame/
+  uptime/nearest-seq.
 - `battery [read]`, `led [r g b|off]`, `netstatus`, `recovery`, `reboot`.
 - `recovery` retains the proven path to loader USB serial recovery `2FE3:0110`.
 - Native capture path: nRF PDM DMIC + Opus 1.6.1 fixed-point CELT on-device
   (24 kbit/s, 60 B/20 ms, 2 s segments, 7,160 B sealed stored per segment);
   plaintext is RAM-only and never committed as plaintext. Current footprint:
-  500,268 B raw / 60.48% flash, 317,860 B RAM / 70.55%; build artifact
-  `build/moment-fw/moment.signed.bin`; evidence
-  `docs/evidence/firmware-moment-audio-2026-12-18.md`.
+  502,128 B raw / 502,279 B signed / 60.70% flash, 317,900 B RAM / 70.56%;
+  board storage overlay adds 8 KiB `pendant_marks` (nRF70 patch region reduced
+  to 0x16000; unused by this profile); artifact `build/moment-fw/moment.signed.bin`;
+  evidence `docs/evidence/firmware-moment-audio-2026-12-18.md` and
+  `docs/evidence/star-markers-and-bench-2026-12-18.md`.
+- Continuous bench harness: `tools/audio/moment_bench.py` (serial drain,
+  periodic `fsm tap` stars, state polling, JSON summary); 60-minute run started
+  2026-12-18 in background log `build/moment-fw/bench-60min-2026-12-18.log`.
 
 ## Build
 

@@ -3,8 +3,8 @@
  *   app slot0  [0x014000, 0x0DE000) 0xCA000 (max 827,392 B; loader accepts
  *              app images up to 0xEC000 from 0x14000)
  *   audio      [0x0DE000, 0x0E8000) 0x0A000 (5 x 8 KiB durable OPNDOP1 slots)
- *   nRF70 FW   [0x0E8000, 0x100000) 0x18000 (96 KiB system-mode RPU patch,
- *              loaded in 4 KiB chunks via nrf70_fw_ext EXT_FLASH_STORE)
+ *   nRF70 FW   [0x0E8000, 0x0FE000) 0x16000 (unused by moment profile)
+ *   marks      [0x0FE000, 0x100000) 0x02000 (8 KiB durable star-marker journal)
  * The loader's own partition map is untouched; the flashed loader continues
  * to accept app images written at 0x14000.
  */
@@ -23,7 +23,13 @@
 		nrf70_wifi_fw_partition: nrf70_fw_partition: partition@e8000 {
 			compatible = "zephyr,mapped-partition";
 			label = "nrf70_fw_patch";
-			reg = <0x000e8000 0x00018000>;
+			reg = <0x000e8000 0x00016000>;
+		};
+
+		pendant_marks: partition@fe000 {
+			compatible = "zephyr,mapped-partition";
+			label = "marks";
+			reg = <0x000fe000 0x00002000>;
 		};
 	};
 };

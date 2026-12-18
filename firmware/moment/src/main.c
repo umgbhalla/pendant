@@ -21,6 +21,7 @@
 #include "hwprobe.h"
 #include "led.h"
 #include "moment_audio.h"
+#include "star_marks.h"
 #include "pendant/capture_fsm.h"
 #include "pendant/power_fsm.h"
 #include "pendant/storage_fsm.h"
@@ -37,6 +38,7 @@ static bool g_star_flash;
 static bool g_audio_busy;
 static volatile bool g_audio_stop;
 static uint32_t g_audio_segments;
+static int64_t g_session_start_ms;
 static K_SEM_DEFINE(g_audio_start_sem, 0, 1);
 
 static void update_ux_locked(void);
@@ -116,6 +118,7 @@ apply_capture_event_locked(enum pendant_capture_event ev)
 		} else {
 			g_audio_stop = false;
 			g_audio_busy = true;
+			g_session_start_ms = k_uptime_get();
 			k_sem_give(&g_audio_start_sem);
 			printk("MOMENT_AUDIO: session start requested\n");
 		}
@@ -127,12 +130,34 @@ apply_capture_event_locked(enum pendant_capture_event ev)
 			printk("MOMENT_AUDIO: stop requested; finalizing segment\n");
 		}
 		break;
-	case PENDANT_CAP_ACT_WRITE_STAR:
+	case PENDANT_CAP_ACT_WRITE_STAR: {
+		int64_t elapsed_ms = k_uptime_get() - g_session_start_ms;
+
+		if (elapsed_ms < 0) {
+			elapsed_ms = 0;
+		}
+		uint32_t frame_index = (uint32_t)(elapsed_ms / 20);
+		uint32_t nearest_seq = g_storage.committed_segments;
+		struct star_mark mark;
+		int mrc = star_marks_record(g_cap.session_id, g_cap.star_count,
+					    frame_index, nearest_seq, &mark);
+
+		if (mrc == 0) {
+			printk("MOMENT_MARK: marker_seq=%llu session=%u star=%u frame=%u uptime_ms=%llu nearest_seq=%u rc=0\n",
+			       (unsigned long long)mark.marker_seq,
+			       mark.session_id, mark.star_index,
+			       mark.frame_index,
+			       (unsigned long long)mark.uptime_ms,
+			       mark.nearest_seq);
+		} else {
+			printk("MOMENT_MARK: record failed rc=%d\n", mrc);
+		}
 		g_star_flash = true;
 		printk("MOMENT_STAR: count=%u session=%u\n",
 		       g_cap.star_count, g_cap.session_id);
 		k_work_reschedule(&star_done_work, K_MSEC(120));
 		break;
+	}
 	case PENDANT_CAP_ACT_FAULT_LATCH:
 		if (g_audio_busy) {
 			g_audio_stop = true;
@@ -271,14 +296,12 @@ static void audio_capture_thread(void *p1, void *p2, void *p3)
 				k_mutex_unlock(&g_lock);
 				break;
 			}
+			struct segment_store_receipt rec;
 			k_mutex_lock(&g_lock, K_FOREVER);
 			(void)apply_storage_event_locked(PENDANT_STORAGE_EV_SEAL_OK);
-			k_mutex_unlock(&g_lock);
-
-			struct segment_store_receipt rec;
+			/* Hold g_lock across the flash commit so star-marker writes
+			 * from the shell/button path serialize with audio flash I/O. */
 			int arc = pendant_audio_commit_last(stored_len, &meta, &rec);
-
-			k_mutex_lock(&g_lock, K_FOREVER);
 			if (arc != 0) {
 				printk("MOMENT_AUDIO: commit failed rc=%d\n", arc);
 				(void)apply_storage_event_locked(PENDANT_STORAGE_EV_COMMIT_FAIL);
@@ -518,6 +541,9 @@ int main(void)
 	led_init();
 	battery_init();
 	pendant_audio_init();
+	int mrc = star_marks_init();
+
+	printk("PENDANT_MOMENT_FW: star_marks_init=%d\n", mrc);
 
 	k_mutex_lock(&g_lock, K_FOREVER);
 	pendant_capture_init(&g_cap);
