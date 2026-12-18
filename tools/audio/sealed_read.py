@@ -130,7 +130,7 @@ def parse_opndop1(p: bytes) -> tuple[list[bytes], dict]:
         struct.unpack_from("<IIIIIII", p, 48)
     if (version, hdr_len, rate, channels, frame_samples) != (1, 80, RATE, 1, 320):
         raise ValueError("unexpected OPNDOP1 format header")
-    if bitrate != 24000 or complexity != 3:
+    if bitrate != 24000 or complexity not in range(1, 11):
         raise ValueError("unexpected Opus profile constants")
     if packets != frames + 1 or profile != 2 or len(p) != 80 + payload_bytes:
         raise ValueError("unexpected OPNDOP1 frame/packet counts")

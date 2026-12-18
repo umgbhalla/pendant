@@ -62,3 +62,50 @@ Required changes:
   overhead), frames/packets/samples exact per segment, no queue overflow/drops,
   0 faults, `plaintext_committed=0`. Accept only if hardware bench proves
   cadence close to 2.0 s/segment and loader untouched.
+
+## Implementation status (2026-12-18)
+
+Implemented in the clean moment profile while preserving OPNDOP1 v1 and the
+seal-before-commit invariant:
+
+- `micaudio.c`: `micaudio_stream_capture()` configures/powers PDM once, loops
+  until the stop flag, then runs the existing STOP/drain/scrub/rail-off cleanup.
+  Continuous mode uses **200 ms PDM DMA blocks** split into 10 × 20 ms encoder
+  callbacks. This was necessary because nRF PDM 20 ms double-buffering gives
+  only 40 ms of hardware slack, while internal-flash erase/write bursts block
+  interrupt/vector service for up to ~226 ms (a 12 s test with 20 ms blocks lost
+  ~6 % of samples in 45 stalls, max 226 ms, because Zephyr's `dmic_nrfx_pdm`
+  driver ignores `NRFX_PDM_ERROR_OVERFLOW`). With 200 ms blocks (2 × 200 ms
+  hardware double buffer, 5-block slab queue) a 12 s test captured 630 frames =
+  12.6 s audio over a 12.6 s window with zero loss. On stop, the worker issues
+  `DMIC_TRIGGER_STOP` immediately and nonblocking-drains already-completed
+  blocks before finalizing the last partial segment.
+- `micaudio_opus.c`: added continuous session worker (`micaudio_opus_session_*`)
+  that keeps the CELT encoder open across segments, emits OPNDOP1 v1 payloads
+  at 100 frames (plus final partial), resets encoder state between segments, and
+  records boundary/encode timing. Bitrate remains 24 kbit/s/60-B CELT, lookahead
+  40; complexity lowered to 1 (reported truthfully in OPNDOP1 v1; host
+  `sealed_read.py` accepts complexity 1..10). Worker stack 64 KiB, priority 14.
+- `moment_audio.c` + `main.c`: two static 8 KiB plaintext slots; worker fills a
+  free slot nonblocking; coordinator thread (priority 12) waits, seals HPKE
+  OPNDES1 in RAM and commits only ciphertext, then frees the slot. Stop drains
+  and flushes a final partial segment. Coordinator diagnostics report
+  `seal_ms`/`commit_ms` and session wall/audio/frames/encoder timing.
+- Hardware short benches on the first 200 ms-block build (5 slabs): 30 s
+  captured 1590 frames = 31.8 s audio over a 31.95 s window; 120 s captured
+  6090 frames = 121.8 s audio over a 121.999 s window; 0 faults/drops/plaintext
+  commits, all sealed entries `flags=2`/`crc_ok=1`; 61 sealed records in 120 s
+  (60 full 2 s segments + 1 partial, 2.0 s cadence).
+- First 60-minute attempt on that 5-slab build ran cleanly to 3122.6 s / 1561
+  sealed records with 0 drops/plaintext, then faulted (`dmic_read err=-11`)
+  immediately after a marks-journal wrap erase near a segment boundary. Edge
+  cause: the worker held a slab buffer through callback encoding while the
+  higher-priority coordinator could preempt ~388 ms; with 5 slabs, transient
+  slab exhaustion could make the DMIC driver's nonblocking allocation fail and
+  stop PDM. Fixed by copying each PDM block out and returning its slab buffer
+  **before** stats/callbacks, and raising slab count 5 → 7. The fixed build
+  (signed 511,008 B, RAM 396,996 B/88.11 %) passed a forced marks-wrap stress
+  during active capture (132 markers, erase/restart at `marker_seq=257`, 35
+  sealed segments, 0 fault/drops, marks/sealed `crc_ok=1`). Final ≥60-minute
+  re-bench on the fixed build is pending device replug; see
+  `docs/evidence/gapfree-continuous-capture-2026-12-18.md`.

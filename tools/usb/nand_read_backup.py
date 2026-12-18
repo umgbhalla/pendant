@@ -86,11 +86,18 @@ def main() -> int:
     ap.add_argument("--cs", nargs="+", type=int, default=[1, 3])
     ap.add_argument("--pages", default="0,63,64,65536,131071",
                     help="comma-separated rows 0..131071 (default selected sample pages)")
+    ap.add_argument("--block", type=int, default=None,
+                    help="back up all 64 pages of one block (rows block*64..+63); overrides --pages")
     ap.add_argument("--out-dir", type=pathlib.Path,
                     default=ROOT / "dumps/nand-readonly")
     ap.add_argument("--once", action="store_true", help="single read instead of twice-consistency")
     args = ap.parse_args()
-    rows = [int(x, 0) for x in args.pages.split(",") if x.strip()]
+    if args.block is not None:
+        if not 0 <= args.block < 2048:
+            ap.error(f"block out of range 0..2047: {args.block}")
+        rows = [args.block * 64 + i for i in range(64)]
+    else:
+        rows = [int(x, 0) for x in args.pages.split(",") if x.strip()]
     for r in rows:
         if not 0 <= r <= 131071:
             ap.error(f"row out of range: {r}")
@@ -103,7 +110,7 @@ def main() -> int:
         port = ports[0]
     args.out_dir.mkdir(parents=True, exist_ok=True)
     manifest = {"port": port, "generated": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                "pages": []}
+                "block": args.block, "pages": []}
     with PendantShell(port) as sh:
         for cs in args.cs:
             for row in rows:

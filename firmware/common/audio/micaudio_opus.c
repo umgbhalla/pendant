@@ -30,9 +30,14 @@
 #define OPUS_PACKET_MAX     1275U
 #define OPUS_MAX_FRAMES     100U
 #define OPUS_WORKER_STACK   65536U
+/* Coordinator thread 12 outranks this worker: seal/commit run as one burst at
+ * the segment boundary and are absorbed by the 32-block (640 ms) DMIC queue. */
 #define OPUS_WORKER_PRIO    14
 #define OPUS_BITRATE        24000
-#define OPUS_COMPLEXITY     3
+/* Complexity 1 keeps CELT fixed-point encoding well below real-time on the
+ * nRF5340 app core so continuous capture + HPKE seal + flash commit + serial
+ * logging leave headroom. OPNDOP1 v1 records the actual complexity field. */
+#define OPUS_COMPLEXITY     1
 
 #define OPUS_PROFILE_VOIP   1U
 #define OPUS_PROFILE_CELT   2U
@@ -47,6 +52,10 @@ struct opus_request {
 	struct micaudio_opus_segment_info *segment_info;
 	bool stream;
 	struct k_msgq *stream_queue;
+	bool continuous;
+	const volatile bool *stop_flag;
+	micaudio_opus_segment_cb segment_cb;
+	void *segment_user;
 };
 
 struct opus_result {
@@ -96,6 +105,8 @@ static K_SEM_DEFINE(opus_req_sem, 0, 1);
 static K_SEM_DEFINE(opus_done_sem, 0, 1);
 static struct opus_request opus_req;
 static struct opus_result opus_res;
+static uint8_t session_payload[8192];
+static struct micaudio_opus_session_info session_info;
 static bool opus_worker_ready;
 static atomic_t opus_done_flag;
 
@@ -491,6 +502,253 @@ done:
 	wipe_volatile(packet_scratch, sizeof(packet_scratch));
 }
 
+struct opus_session_ctx {
+	OpusEncoder *encoder;
+	uint32_t profile;
+	uint32_t lookahead;
+	struct opus_result *out;
+	micaudio_opus_segment_cb cb;
+	void *user;
+	uint32_t segments;
+	uint64_t enc_cycles_total;
+	uint64_t enc_cycles_max;
+	uint32_t boundary_ms_max;
+	uint32_t boundary_count;
+	uint32_t first_frame_uptime_ms;
+	uint32_t last_frame_uptime_ms;
+	uint32_t frame_callbacks;
+	uint32_t gap_count;
+	uint32_t gap_ms_total;
+	uint32_t gap_ms_max;
+};
+
+static void session_reset_segment(struct opus_session_ctx *ctx)
+{
+	struct opus_result *out = ctx->out;
+
+	memset(out, 0, offsetof(struct opus_result, packets));
+	wipe_volatile(out->packets, sizeof(out->packets));
+	wipe_volatile(out->flush_packet, sizeof(out->flush_packet));
+	out->profile = ctx->profile;
+	out->lookahead = ctx->lookahead;
+	out->hash = 2166136261U;
+	out->packet_min = UINT32_MAX;
+	out->enc_cycles_min = UINT64_MAX;
+	out->vmin = INT16_MAX;
+	out->vmax = INT16_MIN;
+}
+
+static int session_emit_segment(struct opus_session_ctx *ctx)
+{
+	struct opus_result *out = ctx->out;
+	uint32_t seg_len = 0U;
+	uint32_t seg_crc = 0U;
+	int rc = encode_flush_packet(ctx->encoder, ctx->profile, out);
+
+	if (rc != 0) {
+		return rc;
+	}
+	rc = build_segment_payload(session_payload, sizeof(session_payload),
+				   out, &seg_len, &seg_crc);
+	if (rc != 0) {
+		return rc;
+	}
+	struct micaudio_opus_segment_info info;
+
+	fill_segment_info(&info, out, seg_len, seg_crc);
+	info.created_uptime_ms = (uint64_t)k_uptime_get();
+	int cb_rc = ctx->cb(ctx->user, &info, session_payload, seg_len);
+
+	if (cb_rc != 0) {
+		out->codec_rc = cb_rc;
+		return cb_rc;
+	}
+	ctx->segments++;
+	ctx->enc_cycles_total += out->enc_cycles_total;
+	if (out->enc_cycles_max > ctx->enc_cycles_max) {
+		ctx->enc_cycles_max = out->enc_cycles_max;
+	}
+	return 0;
+}
+
+static int session_encode_cb(const int16_t *pcm, uint32_t samples, void *user)
+{
+	struct opus_session_ctx *ctx = (struct opus_session_ctx *)user;
+	struct opus_result *out = ctx->out;
+	opus_int16 sizes[48];
+	uint32_t c0, c1, cycles;
+	int len;
+
+	if (samples != MICAUDIO_FRAME_SAMPLES ||
+	    out->frames >= OPUS_MAX_FRAMES) {
+		out->codec_rc = -EIO;
+		return -EIO;
+	}
+	for (uint32_t i = 0; i < samples; i++) {
+		int32_t v = pcm[i];
+		uint32_t mag = v < 0 ? (uint32_t)(-v) : (uint32_t)v;
+
+		out->vmin = (v < out->vmin) ? (int16_t)v : out->vmin;
+		out->vmax = (v > out->vmax) ? (int16_t)v : out->vmax;
+		out->nonzero += (v != 0);
+		out->saturated += (v == INT16_MIN || v == INT16_MAX);
+		(void)mag;
+	}
+	out->samples += samples;
+
+	uint32_t now_ms = (uint32_t)k_uptime_get();
+	if (ctx->frame_callbacks == 0U) {
+		ctx->first_frame_uptime_ms = now_ms;
+	} else {
+		uint32_t delta = now_ms - ctx->last_frame_uptime_ms;
+
+		if (delta > 25U) {
+			ctx->gap_count++;
+			ctx->gap_ms_total += delta - 20U;
+			if (delta > ctx->gap_ms_max) {
+				ctx->gap_ms_max = delta;
+			}
+		}
+	}
+	ctx->frame_callbacks++;
+	ctx->last_frame_uptime_ms = now_ms;
+	c0 = k_cycle_get_32();
+	len = opus_encode(ctx->encoder, pcm, (int)samples,
+			  packet_scratch, (opus_int32)sizeof(packet_scratch));
+	c1 = k_cycle_get_32();
+	cycles = c1 - c0;
+	out->codec_rc = len < 0 ? len : 0;
+	if (len != (int)OPUS_PACKET_BYTES) {
+		out->codec_rc = len < 0 ? len : -EIO;
+		return -EIO;
+	}
+	if (opus_packet_get_nb_samples(packet_scratch, len, MICAUDIO_RATE_HZ) !=
+		    (int)MICAUDIO_FRAME_SAMPLES ||
+	    opus_packet_get_nb_channels(packet_scratch) != 1 ||
+	    opus_packet_parse(packet_scratch, len, NULL, NULL, sizes, NULL) <= 0 ||
+	    (ctx->profile == OPUS_PROFILE_CELT &&
+	     (packet_scratch[0] & 0x80U) == 0U)) {
+		out->codec_rc = -EBADMSG;
+		return -EBADMSG;
+	}
+	uint32_t h = out->hash;
+
+	for (uint32_t i = 0; i < (uint32_t)len; ++i) {
+		h ^= packet_scratch[i];
+		h *= 16777619U;
+	}
+	out->hash = h;
+	memcpy(out->packets[out->frames], packet_scratch, OPUS_PACKET_BYTES);
+	if (out->frames == 0U || (uint32_t)len < out->packet_min) {
+		out->packet_min = (uint32_t)len;
+	}
+	if ((uint32_t)len > out->packet_max) {
+		out->packet_max = (uint32_t)len;
+	}
+	out->packet_total += (uint32_t)len;
+	if (out->frames == 0U || (uint64_t)cycles < out->enc_cycles_min) {
+		out->enc_cycles_min = cycles;
+	}
+	if ((uint64_t)cycles > out->enc_cycles_max) {
+		out->enc_cycles_max = cycles;
+	}
+	out->enc_cycles_total += cycles;
+	out->frames++;
+	if (out->frames < OPUS_MAX_FRAMES) {
+		return 0;
+	}
+	int64_t b0 = k_uptime_get();
+	int rc = session_emit_segment(ctx);
+
+	if (rc != 0) {
+		return rc;
+	}
+	rc = opus_encoder_ctl(ctx->encoder, OPUS_RESET_STATE);
+	if (rc != OPUS_OK) {
+		out->codec_rc = rc;
+		return rc;
+	}
+	session_reset_segment(ctx);
+	int64_t b1 = k_uptime_get();
+	uint32_t bms = (uint32_t)(b1 - b0);
+
+	if (bms > ctx->boundary_ms_max) {
+		ctx->boundary_ms_max = bms;
+	}
+	ctx->boundary_count++;
+	return 0;
+}
+
+static void opus_run_continuous(const struct opus_request *req,
+				struct opus_result *out)
+{
+	struct micaudio_stats st;
+	struct opus_session_ctx ctx;
+	OpusEncoder *enc = (OpusEncoder *)(void *)encoder_state.bytes;
+	int rc;
+
+	memset(out, 0, offsetof(struct opus_result, packets));
+	wipe_volatile(out->packets, sizeof(out->packets));
+	wipe_volatile(out->flush_packet, sizeof(out->flush_packet));
+	wipe_volatile(encoder_state.bytes, sizeof(encoder_state.bytes));
+	wipe_volatile(packet_scratch, sizeof(packet_scratch));
+	memset(&session_info, 0, sizeof(session_info));
+	out->profile = OPUS_PROFILE_CELT;
+	out->hash = 2166136261U;
+	out->packet_min = UINT32_MAX;
+	out->enc_cycles_min = UINT64_MAX;
+	out->vmin = INT16_MAX;
+	out->vmax = INT16_MIN;
+	rc = opus_open_encoder(out, OPUS_PROFILE_CELT);
+	if (rc != 0) {
+		out->err = rc;
+		session_info.err = rc;
+		goto done;
+	}
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.encoder = enc;
+	ctx.profile = OPUS_PROFILE_CELT;
+	ctx.lookahead = out->lookahead;
+	ctx.out = out;
+	ctx.cb = req->segment_cb;
+	ctx.user = req->segment_user;
+	session_reset_segment(&ctx);
+	int64_t wall0 = k_uptime_get();
+	rc = micaudio_stream_capture(req->stop_flag, session_encode_cb, &ctx, &st);
+	int64_t wall1 = k_uptime_get();
+	if (rc == 0 && out->frames > 0U && !st.faulted &&
+	    st.cleanup_err == 0) {
+		rc = session_emit_segment(&ctx);
+	}
+	out->err = rc;
+	session_info.segments = ctx.segments;
+	session_info.frames = st.samples / MICAUDIO_FRAME_SAMPLES;
+	session_info.enc_cycles_total = ctx.enc_cycles_total;
+	session_info.enc_cycles_max = ctx.enc_cycles_max;
+	session_info.boundary_ms_max = ctx.boundary_ms_max;
+	session_info.boundary_count = ctx.boundary_count;
+	session_info.wall_ms = (uint32_t)(wall1 - wall0);
+	session_info.capture_start_uptime_ms = (uint32_t)wall0;
+	session_info.first_frame_uptime_ms = ctx.first_frame_uptime_ms;
+	session_info.last_frame_uptime_ms = ctx.last_frame_uptime_ms;
+	session_info.capture_end_uptime_ms = (uint32_t)wall1;
+	session_info.gap_count = ctx.gap_count;
+	session_info.gap_ms_total = ctx.gap_ms_total;
+	session_info.gap_ms_max = ctx.gap_ms_max;
+	session_info.err = rc;
+	session_info.cleanup_err = st.cleanup_err;
+	session_info.codec_rc = out->codec_rc;
+	session_info.power_off = st.power_off;
+	session_info.faulted = st.faulted;
+
+done:
+	wipe_volatile(out->packets, sizeof(out->packets));
+	wipe_volatile(out->flush_packet, sizeof(out->flush_packet));
+	wipe_volatile(encoder_state.bytes, sizeof(encoder_state.bytes));
+	wipe_volatile(packet_scratch, sizeof(packet_scratch));
+	wipe_volatile(session_payload, sizeof(session_payload));
+}
+
 static void opus_worker_entry(void *p1, void *p2, void *p3)
 {
 	ARG_UNUSED(p1);
@@ -499,7 +757,11 @@ static void opus_worker_entry(void *p1, void *p2, void *p3)
 
 	for (;;) {
 		k_sem_take(&opus_req_sem, K_FOREVER);
-		opus_run_job(&opus_req, &opus_res);
+		if (opus_req.continuous) {
+			opus_run_continuous(&opus_req, &opus_res);
+		} else {
+			opus_run_job(&opus_req, &opus_res);
+		}
 		atomic_set(&opus_done_flag, 1);
 		k_sem_give(&opus_done_sem);
 	}
@@ -516,6 +778,45 @@ static void opus_worker_start(void)
 			OPUS_WORKER_PRIO, 0, K_NO_WAIT);
 	k_thread_name_set(&opus_worker_thread, "opus_worker");
 	opus_worker_ready = true;
+}
+
+int micaudio_opus_session_start(const volatile bool *stop,
+				micaudio_opus_segment_cb cb, void *user)
+{
+	if (stop == NULL || cb == NULL) {
+		return -EINVAL;
+	}
+	if (micaudio_is_faulted()) {
+		return -EIO;
+	}
+	opus_worker_start();
+	atomic_set(&opus_done_flag, 0);
+	opus_req = (struct opus_request) {
+		.profile = OPUS_PROFILE_CELT,
+		.continuous = true,
+		.stop_flag = stop,
+		.segment_cb = cb,
+		.segment_user = user,
+	};
+	k_sem_give(&opus_req_sem);
+	return 0;
+}
+
+bool micaudio_opus_session_done(void)
+{
+	return atomic_get(&opus_done_flag) != 0;
+}
+
+int micaudio_opus_session_join(struct micaudio_opus_session_info *info)
+{
+	if (info == NULL) {
+		return -EINVAL;
+	}
+	if (k_sem_take(&opus_done_sem, K_SECONDS(10)) != 0) {
+		return -ETIMEDOUT;
+	}
+	*info = session_info;
+	return session_info.err;
 }
 
 int micaudio_opus_capture_segment(

@@ -103,6 +103,25 @@ and ≥12 h ring on measured good capacity.
   device single-block scratch test (erase→verify FF→program page→readback→erase),
   then full-die binary bulk dump design (higher SPIM4 clock + binary USB CDC
   CRC/ACK stream).
+- **Compile-time-gated device scratch command integrated (not yet flashed/run):**
+  `firmware/moment/src/nand_scratch.{h,c}` + CMake gate `PENDANT_NAND_SCRATCH_BLOCK`
+  (default `-1` disabled) and `PENDANT_NAND_SCRATCH_CS` (1/3, default 3).
+  `nandscratch info` performs no bus access; `nandscratch run
+  CONFIRM-ERASE-CS<cs>-BLOCK<block>` requires the exact token, refuses active
+  audio/concurrent scratch, initializes the bounded driver (READ ID 2C35,
+  B0=0x10, no feature writes), then performs single-block erase → all-64-page
+  FF verify → deterministic 4352-B pattern program over 64 pages → full
+  readback compare/CRC → best-effort final erase → final all-FF verify → safe
+  SPIM4 bus release. Host `tools/usb/nand_scratch_run.py` refuses `--execute`
+  unless a complete 64-page double-read private backup manifest from
+  `nand_read_backup.py --block <block> --cs <cs>` validates (CS/block, clean,
+  config=0x10, CRC/sha256/files) and requires the exact `--token`; default
+  invocation is a no-device dry-run. Offline scratch-enabled compile check with
+  block 0 / CS3 succeeds (signed 517,083 B / raw 516,932 B, RAM 414,452 B =
+  91.99 %, `imgtool verify` OK; evidence
+  `docs/evidence/gapfree-continuous-capture-2026-12-18.md`). **No device
+  erase/program test has been executed yet**, and no scratch image has been
+  flashed.
 - **Owner approvals needed before hardware NAND work:** (1) read-only NAND ID
   probe + raw backup on unit; (2) confirm NAND pin map (DTS/RePendant) before any
   probe; (3) accept own raw ring (vs vendor FTL) and first write/erase window;

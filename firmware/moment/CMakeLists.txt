@@ -49,5 +49,41 @@ target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/../common/storage
   ${CMAKE_CURRENT_LIST_DIR}/../common/crypto
 )
+
+# Compile-time-gated single-block NAND scratch diagnostic (default disabled).
+# Enable only for an owner-approved scratch-build with a private target-block
+# backup: -DPENDANT_NAND_SCRATCH_BLOCK=<0..2047> -DPENDANT_NAND_SCRATCH_CS=<1|3>.
+set(PENDANT_NAND_SCRATCH_BLOCK "-1" CACHE STRING
+    "Single-block NAND scratch block 0..2047; -1 disables the nandscratch command")
+set(PENDANT_NAND_SCRATCH_CS "3" CACHE STRING
+    "Verified NAND die CS for scratch test: 1 (P1.15) or 3 (P1.12)")
+# Sysbuild does not forward arbitrary app cache variables; honor exported env
+# from tools/build-moment-fw.sh for this app-only compile-time gate.
+if(DEFINED ENV{PENDANT_NAND_SCRATCH_BLOCK} AND
+   NOT "$ENV{PENDANT_NAND_SCRATCH_BLOCK}" STREQUAL "")
+  set(PENDANT_NAND_SCRATCH_BLOCK "$ENV{PENDANT_NAND_SCRATCH_BLOCK}")
+endif()
+if(DEFINED ENV{PENDANT_NAND_SCRATCH_CS} AND
+   NOT "$ENV{PENDANT_NAND_SCRATCH_CS}" STREQUAL "")
+  set(PENDANT_NAND_SCRATCH_CS "$ENV{PENDANT_NAND_SCRATCH_CS}")
+endif()
+if(NOT PENDANT_NAND_SCRATCH_BLOCK STREQUAL "-1")
+  if(NOT PENDANT_NAND_SCRATCH_CS STREQUAL "1" AND
+     NOT PENDANT_NAND_SCRATCH_CS STREQUAL "3")
+    message(FATAL_ERROR "PENDANT_NAND_SCRATCH_CS must be 1 or 3")
+  endif()
+  math(EXPR _pendant_scratch_block "${PENDANT_NAND_SCRATCH_BLOCK}")
+  if(_pendant_scratch_block LESS 0 OR _pendant_scratch_block GREATER 2047)
+    message(FATAL_ERROR "PENDANT_NAND_SCRATCH_BLOCK must be 0..2047")
+  endif()
+  target_sources(app PRIVATE
+    src/nand_scratch.c
+    ../common/storage/nand_bounded.c
+  )
+  target_compile_definitions(app PRIVATE
+    PENDANT_NAND_SCRATCH_BLOCK=${_pendant_scratch_block}
+    PENDANT_NAND_SCRATCH_CS=${PENDANT_NAND_SCRATCH_CS}
+  )
+endif()
 set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/net_image.S" APPEND PROPERTY
   OBJECT_DEPENDS "${PENDANT_NET_IMAGE_BIN}")

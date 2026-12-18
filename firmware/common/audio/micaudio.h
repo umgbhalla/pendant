@@ -31,4 +31,10 @@ bool micaudio_is_faulted(void);
 int micaudio_capture(uint32_t duration_ms, micaudio_frame_cb cb, void *user,
 		     struct micaudio_stats *stats);
 
+/* Continuous session: configure/power PDM once, invoke cb for each 20 ms frame
+ * until *stop becomes true (or callback/read error), then RUN the existing safe
+ * STOP/drain/scrub/rail-off cleanup once. Used for gap-free capture. */
+int micaudio_stream_capture(const volatile bool *stop, micaudio_frame_cb cb,
+			    void *user, struct micaudio_stats *stats);
+
 #endif /* PENDANT_MICAUDIO_H */

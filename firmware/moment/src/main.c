@@ -13,6 +13,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/retention/bootmode.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/printk.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/usb/usb_device.h>
@@ -21,6 +22,7 @@
 #include "hwprobe.h"
 #include "led.h"
 #include "moment_audio.h"
+#include "nand_scratch.h"
 #include "star_marks.h"
 #include "pendant/capture_fsm.h"
 #include "pendant/power_fsm.h"
@@ -39,7 +41,14 @@ static bool g_audio_busy;
 static volatile bool g_audio_stop;
 static uint32_t g_audio_segments;
 static int64_t g_session_start_ms;
+static atomic_t g_audio_queue_error = ATOMIC_INIT(0);
 static K_SEM_DEFINE(g_audio_start_sem, 0, 1);
+
+/* Feature-gated NAND scratch module refuses while audio session is active. */
+bool pendant_moment_audio_busy(void)
+{
+	return g_audio_busy;
+}
 
 static void update_ux_locked(void);
 static enum pendant_capture_action
@@ -100,6 +109,13 @@ static void update_ux_locked(void)
 static enum pendant_capture_action
 apply_capture_event_locked(enum pendant_capture_event ev)
 {
+#if defined(PENDANT_NAND_SCRATCH_BLOCK) && defined(PENDANT_NAND_SCRATCH_CS)
+	if (pendant_nand_scratch_active()) {
+		printk("MOMENT_FSM: capture ev=%d ignored; NAND scratch active\n",
+		       (int)ev);
+		return PENDANT_CAP_ACT_NONE;
+	}
+#endif
 	if (ev == PENDANT_CAP_EV_TAP && g_audio_busy &&
 	    g_cap.state == PENDANT_CAPTURE_IDLE) {
 		printk("MOMENT_AUDIO: previous session still finalizing; tap ignored\n");
@@ -251,6 +267,21 @@ static void button_thread(void *p1, void *p2, void *p3)
 	}
 }
 
+static int on_session_segment(void *user,
+			      const struct micaudio_opus_segment_info *info,
+			      const uint8_t *payload, size_t len)
+{
+	ARG_UNUSED(user);
+
+	int rc = pendant_audio_slot_put(payload, len, info);
+
+	if (rc != 0) {
+		printk("MOMENT_AUDIO: slot handoff failed rc=%d\n", rc);
+		atomic_set(&g_audio_queue_error, 1);
+	}
+	return rc;
+}
+
 static void audio_capture_thread(void *p1, void *p2, void *p3)
 {
 	ARG_UNUSED(p1);
@@ -259,89 +290,151 @@ static void audio_capture_thread(void *p1, void *p2, void *p3)
 
 	for (;;) {
 		k_sem_take(&g_audio_start_sem, K_FOREVER);
-		printk("MOMENT_AUDIO: capture worker started segment_ms=%u\n",
+		pendant_audio_reset_slots();
+		atomic_set(&g_audio_queue_error, 0);
+		printk("MOMENT_AUDIO: continuous session start segment_ms=%u\n",
 		       (unsigned)PENDANT_AUDIO_SEGMENT_MS);
+		int src = micaudio_opus_session_start(&g_audio_stop,
+						      on_session_segment, NULL);
+
+		if (src != 0) {
+			printk("MOMENT_AUDIO: session start failed rc=%d\n", src);
+			k_mutex_lock(&g_lock, K_FOREVER);
+			(void)apply_capture_event_locked(PENDANT_CAP_EV_FAULT);
+			k_mutex_unlock(&g_lock);
+			g_audio_busy = false;
+			g_audio_stop = false;
+			continue;
+		}
+		bool faulted = false;
+		uint32_t session_segments = 0U;
 
 		for (;;) {
-			k_mutex_lock(&g_lock, K_FOREVER);
-			bool stop = g_audio_stop;
-			enum pendant_storage_state st = g_storage.state;
+			int slot = pendant_audio_slot_wait(20U);
 
-			if (!stop && st == PENDANT_STORAGE_IDLE) {
-				(void)apply_storage_event_locked(PENDANT_STORAGE_EV_BEGIN_SEGMENT);
-			}
-			k_mutex_unlock(&g_lock);
-			if (stop || st == PENDANT_STORAGE_FAULT) {
-				break;
-			}
-			if (st != PENDANT_STORAGE_IDLE &&
-			    st != PENDANT_STORAGE_ACQUIRING) {
-				break;
-			}
-
-			struct micaudio_opus_segment_info info;
-			int crc = pendant_audio_capture_segment(
-				PENDANT_AUDIO_SEGMENT_MS, &info);
-
-			if (crc != 0) {
-				printk("MOMENT_AUDIO: capture failed rc=%d\n", crc);
+			if (slot >= 0) {
 				k_mutex_lock(&g_lock, K_FOREVER);
-				/* Latch both capture and storage fault so recover clears
-				 * the whole session and records are dropped cleanly. */
-				(void)apply_capture_event_locked(PENDANT_CAP_EV_FAULT);
+				if (g_storage.state == PENDANT_STORAGE_IDLE) {
+					(void)apply_storage_event_locked(
+						PENDANT_STORAGE_EV_BEGIN_SEGMENT);
+				}
+				if (g_storage.state == PENDANT_STORAGE_ACQUIRING) {
+					(void)apply_storage_event_locked(
+						PENDANT_STORAGE_EV_SEGMENT_READY);
+				}
 				k_mutex_unlock(&g_lock);
-				break;
-			}
+				struct segment_store_meta meta;
+				size_t stored_len = 0U;
+				uint32_t container_len = 0U;
+				int64_t seal_t0 = k_uptime_get();
+				int sealrc = pendant_audio_slot_seal(
+					slot, &meta, &stored_len, &container_len);
+				int64_t seal_t1 = k_uptime_get();
 
-			k_mutex_lock(&g_lock, K_FOREVER);
-			if (g_storage.state != PENDANT_STORAGE_ACQUIRING) {
-				k_mutex_unlock(&g_lock);
-				pendant_audio_wipe_buffer();
-				break;
-			}
-			(void)apply_storage_event_locked(PENDANT_STORAGE_EV_SEGMENT_READY);
-			k_mutex_unlock(&g_lock);
-
-			struct segment_store_meta meta;
-			size_t stored_len = 0U;
-			uint32_t container_len = 0U;
-			int src = pendant_audio_seal_last(&info, &meta,
-							  &stored_len, &container_len);
-
-			if (src != 0) {
-				printk("MOMENT_AUDIO: seal failed rc=%d\n", src);
+				if (sealrc != 0) {
+					printk("MOMENT_AUDIO: seal failed rc=%d\n", sealrc);
+					k_mutex_lock(&g_lock, K_FOREVER);
+					(void)apply_storage_event_locked(
+						PENDANT_STORAGE_EV_SEAL_FAIL);
+					(void)apply_capture_event_locked(
+						PENDANT_CAP_EV_FAULT);
+					g_audio_stop = true;
+					k_mutex_unlock(&g_lock);
+					pendant_audio_slot_abort(slot);
+					faulted = true;
+					break;
+				}
 				k_mutex_lock(&g_lock, K_FOREVER);
-				(void)apply_storage_event_locked(PENDANT_STORAGE_EV_SEAL_FAIL);
-				(void)apply_capture_event_locked(PENDANT_CAP_EV_FAULT);
+				(void)apply_storage_event_locked(
+					PENDANT_STORAGE_EV_SEAL_OK);
+				struct segment_store_receipt rec;
+				/* Hold g_lock across flash commit so star marker writes
+				 * serialize with audio flash I/O. */
+				int64_t commit_t0 = k_uptime_get();
+				int arc = pendant_audio_slot_commit(
+					slot, stored_len, &meta, &rec);
+				int64_t commit_t1 = k_uptime_get();
+
+				if (arc != 0) {
+					printk("MOMENT_AUDIO: commit failed rc=%d\n", arc);
+					(void)apply_storage_event_locked(
+						PENDANT_STORAGE_EV_COMMIT_FAIL);
+					(void)apply_capture_event_locked(
+						PENDANT_CAP_EV_FAULT);
+					g_audio_stop = true;
+					k_mutex_unlock(&g_lock);
+					faulted = true;
+					break;
+				}
+				(void)apply_storage_event_locked(
+					PENDANT_STORAGE_EV_COMMIT_OK);
+				g_audio_segments++;
+				session_segments++;
 				k_mutex_unlock(&g_lock);
-				break;
+				printk("MOMENT_AUDIO: sealed seq=%u stored_len=%u container_len=%u frames=%u packets=%u samples=%u flash_verify=%d seal_ms=%lld commit_ms=%lld rc=0\n",
+				       rec.seq, (unsigned)stored_len,
+				       container_len, meta.captured_frames,
+				       meta.packet_count, meta.captured_samples,
+				       rec.verified ? 1 : 0,
+				       (long long)(seal_t1 - seal_t0),
+				       (long long)(commit_t1 - commit_t0));
+				continue;
 			}
-			struct segment_store_receipt rec;
-			k_mutex_lock(&g_lock, K_FOREVER);
-			(void)apply_storage_event_locked(PENDANT_STORAGE_EV_SEAL_OK);
-			/* Hold g_lock across the flash commit so star-marker writes
-			 * from the shell/button path serialize with audio flash I/O. */
-			int arc = pendant_audio_commit_last(stored_len, &meta, &rec);
-			if (arc != 0) {
-				printk("MOMENT_AUDIO: commit failed rc=%d\n", arc);
-				(void)apply_storage_event_locked(PENDANT_STORAGE_EV_COMMIT_FAIL);
-				(void)apply_capture_event_locked(PENDANT_CAP_EV_FAULT);
-				k_mutex_unlock(&g_lock);
-				break;
+			if (slot == -EAGAIN) {
+				if (micaudio_opus_session_done()) {
+					if (atomic_get(&g_audio_queue_error)) {
+						k_mutex_lock(&g_lock, K_FOREVER);
+						(void)apply_capture_event_locked(
+							PENDANT_CAP_EV_FAULT);
+						g_audio_stop = true;
+						k_mutex_unlock(&g_lock);
+						faulted = true;
+					}
+					break;
+				}
+				continue;
 			}
-			(void)apply_storage_event_locked(PENDANT_STORAGE_EV_COMMIT_OK);
-			g_audio_segments++;
-			k_mutex_unlock(&g_lock);
-			printk("MOMENT_AUDIO: sealed seq=%u stored_len=%u container_len=%u frames=%u packets=%u samples=%u flash_verify=%d rc=0\n",
-			       rec.seq, (unsigned)stored_len, container_len,
-			       info.frames, info.packets, info.samples,
-			       rec.verified ? 1 : 0);
+			faulted = true;
+			g_audio_stop = true;
+			break;
 		}
+		struct micaudio_opus_session_info sinfo;
+		int jrc = micaudio_opus_session_join(&sinfo);
 
+		if (jrc != 0 || sinfo.err != 0 || sinfo.faulted ||
+		    sinfo.cleanup_err != 0) {
+			printk("MOMENT_AUDIO: session error jrc=%d err=%d cleanup=%d codec_rc=%d frames=%u segments=%u faulted=%d\n",
+			       jrc, sinfo.err, sinfo.cleanup_err, sinfo.codec_rc,
+			       sinfo.frames, sinfo.segments,
+			       sinfo.faulted ? 1 : 0);
+			if (!faulted) {
+				k_mutex_lock(&g_lock, K_FOREVER);
+				if (g_cap.state != PENDANT_CAPTURE_FAULT) {
+					(void)apply_capture_event_locked(
+						PENDANT_CAP_EV_FAULT);
+				}
+				g_audio_stop = true;
+				k_mutex_unlock(&g_lock);
+				faulted = true;
+			}
+		}
+		pendant_audio_reset_slots();
 		k_mutex_lock(&g_lock, K_FOREVER);
 		g_audio_busy = false;
+		g_audio_stop = false;
 		k_mutex_unlock(&g_lock);
-		printk("MOMENT_AUDIO: session stopped segments=%u\n", g_audio_segments);
+		printk("MOMENT_AUDIO: session stopped segments=%u session_err=%d fault=%d boundary_ms_max=%u boundary_count=%u enc_ms_total=%u enc_ms_max=%u frames=%u wall_ms=%u audio_ms=%u cap_start=%u first=%u last=%u cap_end=%u gap_count=%u gap_ms_total=%u gap_ms_max=%u\n",
+		       session_segments, jrc, faulted ? 1 : 0,
+		       sinfo.boundary_ms_max, sinfo.boundary_count,
+		       (unsigned)(sinfo.enc_cycles_total * 1000ULL / 32768ULL),
+		       (unsigned)(sinfo.enc_cycles_max * 1000ULL / 32768ULL),
+		       sinfo.frames, sinfo.wall_ms,
+		       sinfo.frames * 20U,
+		       sinfo.capture_start_uptime_ms,
+		       sinfo.first_frame_uptime_ms,
+		       sinfo.last_frame_uptime_ms,
+		       sinfo.capture_end_uptime_ms,
+		       sinfo.gap_count, sinfo.gap_ms_total, sinfo.gap_ms_max);
 	}
 }
 
@@ -591,6 +684,9 @@ int main(void)
 	printk("PENDANT_MOMENT_FW: usb_enable=%d hwprobe=%d audio_key=%d\n",
 	       ret, hrc, pendant_audio_owner_key_is_set() ? 1 : 0);
 
+	/* Coordinator (12) outranks Opus worker (14); 200 ms PDM DMA blocks
+	 * (2 x 200 ms hardware double buffer) absorb the seal/commit burst and
+	 * flash-IRQ stalls without sample loss. */
 	k_thread_create(&audio_thread_data, audio_stack,
 			K_THREAD_STACK_SIZEOF(audio_stack), audio_capture_thread,
 			NULL, NULL, NULL, 12, 0, K_NO_WAIT);

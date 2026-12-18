@@ -33,5 +33,7 @@
 	pinctrl-1 = <&pendant_pdm_sleep>;
 	pinctrl-names = "default", "sleep";
 	clock-source = "PCLK32M_HFXO";
-	queue-size = <4>;
+	/* 32 blocks = 640 ms RX queue absorbs segment-boundary Opus flush/reset
+	 * and concurrent serial logging without stalling the PDM stream. */
+	queue-size = <32>;
 };

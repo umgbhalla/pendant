@@ -18,6 +18,15 @@ paths.
 - Pillars: **Remember without friction** · **Own the memory** · **Extend responsibly**.
 - Product metric: **useful recalls/week**; guardrails: **0 unrecovered committed
   segments**, **0 default cloud egress**.
+- **Raw-capture / host-processing policy (owner, 2026-12-18):** prefer capturing
+  the native/raw payload on-device (formatted raw data where we know it, e.g.
+  native PDM→Opus stream, raw NAND/motion/session artifacts) and defer
+  conversion, transcription, beamforming/array processing, and other selectable
+  algorithms or mechanisms to the host (iPhone/Mac/companion). If a hardware
+  feature is toggleable, collect its raw observable/session presence on-device
+  and process/derive on the host rather than baking heavy or lossy transforms
+  into firmware. Paraphrase: **device = durable raw-near sensor/capture logger;
+  host = converter/transcriber/interpreter**.
 - Scope guardrails: ambient recording is opt-in, visibly indicated, one hold
   from pause; no covert mode. Seal before persistent commit; owner key;
   LED-primary feedback (haptic only after hardware proof); loader recovery is
@@ -54,23 +63,35 @@ Exact logs, hashes, and command output live in `docs/evidence/` (index:
 
 ### Current running device / recovery (state at last update)
 
-- Running **full Pendant Own App** on `/dev/cu.usbmodem101` (port can renumber on
-  boot), USB `2FE3:0111`, BLE `F6:CE:36:12:34:56`; loader unchanged.
-- Stored test segments: `seq=1..3` (3 of 5 slots) from audio/quick-win tests;
-  LED is off in power build; Wi-Fi STA idle; no audio stream active.
-- Enter recovery: app shell `recovery` → loader `2FE3:0110` → upload signed app
-  `build/custom-fw/build/src/zephyr/zephyr.signed.bin` with
+- **Device is safely unplugged by owner (idle; no active capture/shell/lock).**
+  Last flashed image is the clean **`moment` gap-free-fix build** (signed
+  **511,008 B** / raw **510,856 B**, digest `7ea79dd5…c73ad`, preserved
+  `build/moment-fw/moment.signed.bin`), USB `2FE3:0113` "Pendant Moment",
+  flashed through the unchanged loader (`53,672 B`, sha256
+  `fee2b4dc…d010`) via `recovery` → `2FE3:0110`; loader was not modified.
+- Last on-device state before unplug (forced marks-wrap stress): `capture=IDLE
+  storage=IDLE dropped=0 committed=35 fault=0 plaintext_committed=0
+  audio_busy=0`; marks journal wrapped cleanly at `marker_seq=257`
+  (`count=5 slots=128`, all `crc_ok=1`); sealed ring `valid=5 max_seq=3237`
+  encrypted `flags=2 crc_ok=1`. Final 60-min re-bench is **pending replug**.
+- Recovery: app shell `recovery` → loader `2FE3:0110` → upload signed app
+  `build/moment-fw/moment.signed.bin` (or frozen full-app reference
+  `build/custom-fw/build/src/zephyr/zephyr.signed.bin`) with
   `build/custom-fw/upload_app.py --port <port> --reset`.
 - Local build/source/key trees are gitignored under `build/`; keys stay local.
   Never publish vendor binaries/dumps; loader image remains unchanged.
 
 ### Honest gaps (why ownership ≠ product yet)
 
-- Full app is a 99.66%-flash reference/recovery image: only ~5 × 2 s plaintext
-  slots, no capture FSM/continuous streaming, no NAND/FTL driver, no owner-key
-  enrollment UX, no authenticated BLE/sync, no companion vault/index/recall.
-- HPKE shell seal appends a sealed copy and leaves the plaintext source; not
-  yet “seal before commit / no plaintext committed”.
+- Current product base is the clean `moment` profile; full app remains frozen
+  reference/recovery image. Remaining product gaps: final ≥60-min continuous
+  bench on the fixed capture build, star markers embedded inside sealed audio
+  records, owner-key enrollment/persistent settings, authenticated BLE/sync,
+  and companion vault/index/recall. NAND scratch command is compile-gated and
+  offline-build-checked only — no erase/program has touched the device.
+- Raw-capture/host-processing policy (owner, 2026-12-18): device captures
+  native/raw-near sensor data; format conversion, transcription, beamforming,
+  and selectable algorithms run on the host.
 - Hardware truth incomplete: button `P1.05` active-low and RGB (`P0.26` red,
   `P0.27` green, `P0.25` blue) documented/probed indirectly; IMU/NAND/haptic
   pins not probe-verified; haptic presence unproven; guessed IMU IRQ pins
@@ -144,25 +165,49 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       READ ID/GET FEATURE/WREN/ERASE/PROGRAM LOAD/EXECUTE/PAGE READ/CACHE READ;
       host mock verifies erase→all-FF→program→readback→erase, E_FAIL/ECC/timeout
       and zero forbidden opcodes — `docs/evidence/nand-bounded-driver-sim-2026-12-18.md`.
-      No device erase/program yet. Gap-free capture redesign documented in
-      `docs/moment-gapfree-capture-redesign-2026-12-18.md` (continuous PDM/Opus
-      session + async double-buffer seal/commit; expected ~1800 seg/3600 s).
+      **Compile-time-gated device command (offline-checked, not flashed/run):**
+      `firmware/moment/src/nand_scratch.{h,c}` (CMake
+      `PENDANT_NAND_SCRATCH_BLOCK` default `-1` disabled,
+      `PENDANT_NAND_SCRATCH_CS` 1/3) exposes `nandscratch info` and
+      `nandscratch run CONFIRM-ERASE-CS<cs>-BLOCK<block>` (exact token, refuses
+      busy audio, bounded erase → verify all-64-page FF → program deterministic
+      pattern → full readback compare/CRC → final erase → final FF verify → safe
+      SPIM4 release). Host `tools/usb/nand_scratch_run.py` requires a complete
+      64-page double-read private backup manifest and exact token; dry-run
+      validation tested. Scratch-enabled build compile check with block 0/CS3:
+      signed 517,083 B / raw 516,932 B, RAM 414,452 B (91.99 %), `imgtool
+      verify` OK — no device erase/program/load/write issued.
+      Gap-free capture implementation + results:
+      `docs/evidence/gapfree-continuous-capture-2026-12-18.md` and
+      `docs/moment-gapfree-capture-redesign-2026-12-18.md`.
 - [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
       captures real native PDM→Opus CELT (24 kbit/s, 2 s segments), seals each
       segment in RAM via HPKE before committing only encrypted containers;
-      hardware-verified 3 segments with host Open/decode/local transcript and
+      hardware-verified host Open/decode/local transcript and
       `plaintext_committed=0`. Durable star markers persist in dedicated 8 KiB
-      `pendant_marks` partition (CRC/readback, reboot-verified). **60-min bench
-      completed:** elapsed 3606.1 s, 1463 × 2 s sealed segments (all
-      flash_verify=1, frames=100/packets=101/samples=32000), 59 new stars
-      (total marks 60), `dropped=0`, `fault=0`, `plaintext_committed=0`,
-      latest encrypted ring entries flags=2 len=7160 crc_ok=1, app idle healthy —
-      **pass for durability/fault-freedom, but sequential segments have ~2.465 s
-      cadence (~81% capture duty, ~19% inter-segment gap), not gap-free
-      continuous audio**. Evidence:
+      `pendant_marks` partition (CRC/readback, reboot-verified; journal wrap
+      tested). **Sequential 60-min bench (historical):** 1463 × 2 s segments in
+      3606.1 s, 0 faults/drops, ~19 % inter-segment gap
+      (`docs/evidence/star-markers-and-bench-2026-12-18.md`). **Gap-free redesign
+      implemented:** continuous PDM/Opus session + async double-buffer
+      HPKE seal/commit; 200 ms PDM DMA blocks (7 slab blocks, staged copy-out
+      before encode), OPNDOP1 v1 preserved; coordinator priority 12 / worker 14.
+      Short benches on pre-fix 200 ms build: 30 s = 1590 frames (31.8 s audio,
+      16 sealed segments, 0 faults), 120 s = 6090 frames (121.8 s audio, 61
+      sealed records, 0 faults, all `crc_ok=1`), 2.0 s cadence. **First
+      60-min attempt** on 5-slab build ran cleanly 3122.6 s / 1561 sealed
+      records then FAULTed (`dmic_read err=-11`) right after a marks-journal
+      wrap erase at a segment boundary; root cause was PDM slab-exhaustion edge
+      during rare preemption. **Fixed build** (7 slabs + staged copy-out before
+      encode, signed 511,008 B/raw 510,856 B digest `7ea79dd5…c73ad`, RAM
+      396,996 B/88.11 %): forced marks-wrap-during-capture stress PASS (132
+      markers, erase/restart at `marker_seq=257`, 35 sealed segments, 0
+      fault/drops, marks/sealed `crc_ok=1`). **Final ≥60-min re-bench pending
+      device replug**; acceptance requires 0 faults/drops/plaintext commits and
+      audio ≈ wall for full 3600 s. Evidence:
       `docs/evidence/firmware-moment-audio-2026-12-18.md`,
-      `docs/evidence/star-markers-and-bench-2026-12-18.md`. Remaining:
-      gap-free streaming redesign, star markers embedded inside sealed records,
+      `docs/evidence/gapfree-continuous-capture-2026-12-18.md`. Remaining:
+      final 60-min pass, star markers embedded inside sealed records,
       owner-key enrollment UX.
 - [ ] **External energy/thermal baseline** and VBUS-aware USB policy; remove
       unconditional `usb_enable(NULL)` only after VBUS detection truth.

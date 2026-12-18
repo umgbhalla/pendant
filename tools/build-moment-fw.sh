@@ -4,7 +4,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="${SRC:-$ROOT/firmware/moment}"
-BUILD="${BUILD:-$ROOT/build/moment-fw/build}"
+OUT_DIR="${OUT_DIR:-$ROOT/build/moment-fw}"
+BUILD="${BUILD:-$OUT_DIR/build}"
+case "$OUT_DIR" in /*) ;; *) OUT_DIR="$ROOT/$OUT_DIR" ;; esac
+case "$BUILD" in /*) ;; *) BUILD="$ROOT/$BUILD" ;; esac
 APP_KEY="${PENDANT_APP_KEY:-$ROOT/build/custom-fw/keys/custom-app-ec256.pem}"
 NET_IMAGE="${PENDANT_NET_IMAGE_BIN:-$ROOT/build/custom-ble-net/signed_by_b0_ble.bin}"
 BOARD_ROOT="${PENDANT_BOARD_ROOT:-$ROOT/refs/COREkunas__RePendant/independent_firmware}"
@@ -18,15 +21,26 @@ export ZEPHYR_SDK_INSTALL_DIR="${ZEPHYR_SDK_INSTALL_DIR:-/opt/nordic/ncs/toolcha
 [ -f "$NET_IMAGE" ] || { echo "missing net-core image: $NET_IMAGE" >&2; exit 1; }
 [ -d "$BOARD_ROOT" ] || { echo "missing board root: $BOARD_ROOT" >&2; exit 1; }
 
-SB_CONF="$ROOT/build/moment-fw/moment-sysbuild.conf"
-mkdir -p "$ROOT/build/moment-fw"
+SB_CONF="${SB_CONF:-$OUT_DIR/moment-sysbuild.conf}"
+mkdir -p "$OUT_DIR"
 sed "s|@PENDANT_APP_KEY@|$APP_KEY|" "$SRC/sysbuild.conf.in" > "$SB_CONF"
+
+SCRATCH_ARGS=()
+if [ -n "${PENDANT_NAND_SCRATCH_BLOCK:-}" ]; then
+  export PENDANT_NAND_SCRATCH_BLOCK
+  SCRATCH_ARGS+=("-DPENDANT_NAND_SCRATCH_BLOCK=$PENDANT_NAND_SCRATCH_BLOCK")
+fi
+if [ -n "${PENDANT_NAND_SCRATCH_CS:-}" ]; then
+  export PENDANT_NAND_SCRATCH_CS
+  SCRATCH_ARGS+=("-DPENDANT_NAND_SCRATCH_CS=$PENDANT_NAND_SCRATCH_CS")
+fi
 
 west build -b open_pendant/nrf5340/cpuapp --sysbuild -s "$SRC" -d "$BUILD" --pristine=auto -- \
   -DPENDANT_BOARD_ROOT="$BOARD_ROOT" \
   -DPENDANT_NET_IMAGE_BIN="$NET_IMAGE" \
   -DPENDANT_APP_KEY="$APP_KEY" \
-  -DSB_CONF_FILE="$SB_CONF"
+  -DSB_CONF_FILE="$SB_CONF" \
+  ${SCRATCH_ARGS[@]+"${SCRATCH_ARGS[@]}"}
 
 IMG="$(find "$BUILD" -path '*/zephyr/zephyr.signed.bin' ! -path '*/mcuboot/*' | head -n 1)"
 RAW="$(dirname "$IMG")/zephyr.bin"
@@ -35,6 +49,6 @@ python3 "$HOME/ncs/v3.4.0/bootloader/mcuboot/scripts/imgtool.py" verify \
   --key "$APP_KEY" "$IMG"
 ls -l "$IMG" "$RAW"
 shasum -a 256 "$IMG" "$RAW"
-cp "$IMG" "$ROOT/build/moment-fw/moment.signed.bin"
-cp "$RAW" "$ROOT/build/moment-fw/moment.bin"
-echo "preserved $ROOT/build/moment-fw/moment.signed.bin"
+cp "$IMG" "$OUT_DIR/moment.signed.bin"
+cp "$RAW" "$OUT_DIR/moment.bin"
+echo "preserved $OUT_DIR/moment.signed.bin"
