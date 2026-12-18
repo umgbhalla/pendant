@@ -137,9 +137,16 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       unchanged loader 43.1 s; no erase/program/feature write. Full 2×512 MiB
       dump design (higher SPIM4 clock + binary USB CDC CRC/ACK bulk stream)
       documented in `docs/evidence/nand-readonly-backup-2026-12-18.md`. Next:
-      host-tested bounded raw driver with single-block scratch-range guard +
-      single-block scratch plan then owner-approved device scratch test, plus
-      gap-free continuous capture worker redesign.
+      **Bounded single-block raw driver + host mock tests done:**
+      `firmware/common/storage/nand_bounded.{h,c}` accepts only CS1/CS3 and
+      exactly `scratch_block`, validates ID 2C35/config 0x10, rejects
+      out-of-range block/page/len before any SPI transfer, emits only
+      READ ID/GET FEATURE/WREN/ERASE/PROGRAM LOAD/EXECUTE/PAGE READ/CACHE READ;
+      host mock verifies erase→all-FF→program→readback→erase, E_FAIL/ECC/timeout
+      and zero forbidden opcodes — `docs/evidence/nand-bounded-driver-sim-2026-12-18.md`.
+      No device erase/program yet. Gap-free capture redesign documented in
+      `docs/moment-gapfree-capture-redesign-2026-12-18.md` (continuous PDM/Opus
+      session + async double-buffer seal/commit; expected ~1800 seg/3600 s).
 - [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
       captures real native PDM→Opus CELT (24 kbit/s, 2 s segments), seals each
       segment in RAM via HPKE before committing only encrypted containers;

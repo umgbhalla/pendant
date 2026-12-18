@@ -35,7 +35,10 @@ tracked firmware building blocks also live under `common/audio/` (DMIC + pinned
 Opus 1.6.1 fixed-point), `common/storage/` (OPNDOP1 slot store + OPNDES1 header + host-tested seal-only
 `nand_ring` log-structured ring/FTL), and `common/crypto/` (HPKE PSA sender).
 Host NAND power-cut harness: `firmware/tests/run_nand_tests.sh` (simulated
-4096 B × 64-page blocks, no device access). Full behavioral digital-twin
+4096 B × 64-page blocks, no device access). Bounded single-block raw driver +
+mock tests: `firmware/common/storage/nand_bounded.{h,c}` and
+`firmware/tests/run_nand_bounded_tests.sh` (hard scratch-block guard, no feature
+writes, host-only). Full behavioral digital-twin
 simulator (`firmware/sim/pendant_sim.c`, `firmware/tests/run_sim_tests.sh`) links
 these real FSMs + NAND ring with virtual button/time/power/seal/power-cut/star
 journal scenarios (including accelerated 60-min); see `firmware/sim/README.md`

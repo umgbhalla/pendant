@@ -91,9 +91,18 @@ and ≥12 h ring on measured good capacity.
 - **60 s record capacity done:** host harness verified 204,360 B sealed payload
   = 51 pages (max 251,472 B/block), 8 h = 480 blocks/120 MiB, 12 h = 720
   blocks/180 MiB + spare.
-- **Next:** finish 60-min capture bench (background running), then owner-approved
-  read-only NAND ID probe build using confirmed DTS pin map only (never guess
-  IMU/NAND overlap pins); raw backup before any scratch erase/program.
+- **Read-only identity/backup done (2026-12-18):** `nandprobe` ID + unique-ID
+  shows distinct 512 MiB Micron 2C35 dies on CS1 P1.15 and CS3 P1.12 (CS0/2
+  zeros); `nandread` + host `nand_read_backup.py` double-read selected raw pages
+  privately (`dumps/nand-readonly/`, CRC/sha256 manifest verified). Bounded
+  single-block raw driver `firmware/common/storage/nand_bounded.{h,c}` + mock
+  tests pass (`docs/evidence/nand-bounded-driver-sim-2026-12-18.md`): hard
+  scratch-block guard, no feature writes/forbidden opcodes, erase/program/
+  readback/erase + fail/ECC/timeout validated in mock. Still no device
+  erase/program; next = targeted single-block private backup then owner-approved
+  device single-block scratch test (erase→verify FF→program page→readback→erase),
+  then full-die binary bulk dump design (higher SPIM4 clock + binary USB CDC
+  CRC/ACK stream).
 - **Owner approvals needed before hardware NAND work:** (1) read-only NAND ID
   probe + raw backup on unit; (2) confirm NAND pin map (DTS/RePendant) before any
   probe; (3) accept own raw ring (vs vendor FTL) and first write/erase window;
