@@ -1,7 +1,8 @@
 # Local client — runbook
 
-Engine: **limitful** (vendored at `vendor/limitless` → `vendor/limitful`, MIT, andreibondarev/limitful),
-installed editable into `.venv`. It is ours to edit. Covers every recording feature + the Lifelog UI,
+Engine: **limitful** — our fork [`umgbhalla/limitful`](https://github.com/umgbhalla/limitful) of
+`andreibondarev/limitful` (MIT), checked out as the `vendor/limitful` git submodule and installed
+editable into `.venv`. It is ours to edit. Covers every recording feature + the Lifelog UI,
 fully local, no Limitless account.
 
 ## Verified on our unit (2026-12-17, nemesis)
@@ -10,6 +11,7 @@ fully local, no Limitless account.
 
 ## Setup (done)
 ```sh
+git submodule update --init --recursive
 uv venv --python 3.13 .venv
 . .venv/bin/activate
 uv pip install -e ./vendor/limitful

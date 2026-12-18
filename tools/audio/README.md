@@ -26,4 +26,44 @@ The tool joins the stored audio in order. It ignores status and recording marker
 
 Each packet carries 20 ms of mono Opus audio, which yields 320 samples at 16 kHz. The usual first byte is `0xb8` for one CELT wideband frame. The files contain raw Opus packets. The FFmpeg fallback wraps those packets in temporary Ogg Opus using Limitful's writer.
 
-See [BLE protocol sections 6–8](../../docs/ble-protocol.md#6-flash-page--storage-format) and [Limitful's Ogg writer](../../vendor/limitful/src/limitful/ogg.py).
+See [BLE protocol sections 6–8](../../docs/ble-protocol.md#6-flash-page--storage-format) and [our Limitful fork's Ogg writer](https://github.com/umgbhalla/limitful/blob/main/src/limitful/ogg.py).
+
+## Live USB microphone bridge
+
+`pendant_mic.py` streams live audio from the full Pendant app over USB
+(`micstream [ms]`, stock `RealTimeAudioData` protobuf), decodes the Opus
+packets to 16 kHz mono PCM, and feeds a sink:
+
+```sh
+# decode + record WAV only
+.venv/bin/python tools/audio/pendant_mic.py --seconds 2 --sink null --record build/live.wav
+
+# raw s16le mono 16 kHz datagrams (20 ms / 640 B) to a local consumer
+.venv/bin/python tools/audio/pendant_mic.py --seconds 5 --sink udp --udp-port 47800
+
+# play through a CoreAudio output device (index from --list-devices)
+.venv/bin/python tools/audio/pendant_mic.py --list-devices
+.venv/bin/python tools/audio/pendant_mic.py --seconds 5 --sink coreaudio --coreaudio-device 5
+```
+
+On macOS, no loopback HAL driver is installed by default; route the UDP/FIFO
+stream through a loopback device (e.g. BlackHole) if a system "virtual
+microphone" input is needed. `--chunk-ms` ≤ 2000 loops `micstream` chunks to
+reach `--seconds`; `--sink fifo --fifo PATH` writes raw PCM to an existing FIFO.
+
+## Voice memo export + local transcript
+
+`memo_export.py` pulls stored plaintext segments from the full app over USB
+(`micsync [seq]`), reassembles the stock `FlashPage` envelopes, and writes
+`memo.ogg` (Ogg Opus), `memo.wav` (16 kHz mono PCM), and `memo.md` (metadata +
+local transcript). Transcription runs locally with `whisper-cli` and a local
+GGML model (`~/.whisper-models/ggml-base.bin` by default, no network); pass
+`--no-transcribe` to skip. An FFmpeg-filtered temporary analysis copy is used
+for STT only; the exported WAV is untouched.
+
+```sh
+.venv/bin/python tools/audio/memo_export.py --out-dir build/memo-seq3 --seq 3
+.venv/bin/python tools/audio/memo_export.py --out-dir build/memo-all --no-transcribe
+```
+
+Encrypted (`kind=2`) records are reported as skipped rather than misdecoded.

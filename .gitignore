@@ -4,7 +4,6 @@ dumps/
 __pycache__/
 *.pyc
 .DS_Store
-vendor/limitful/.github/
 build/
 
 tools/usb/payload/out/

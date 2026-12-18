@@ -208,7 +208,7 @@ Pin-verification notes:
 | P0 | NAND scratch gate: backup/plan, own ring/FTL, ≥8 h sealed capacity, power-cut tests, external energy/thermal baseline | product/UX | proposed |
 | P1 | Private Moment Loop MVP: capture FSM + durable star markers + seal-before-commit + owner key enrollment + authenticated BLE sync + local companion vault/STT/search/export; LED UX policy | product/host/clean-fw | proposed |
 | P1 | Settings/NVS + capability/feature flags + safe mode; BLE SMP bonding/auth + allowlisted control; lazy low-power Wi-Fi bridge profile with `net_if_up/down` | clean-fw/OTA | proposed |
-| P1 | Host quick wins: `pendantctl` USB JSON-RPC + TUI/live dashboard; virtual mic; voice memo→WAV/Ogg+Markdown; MQTT/HA telemetry bridge | host/wildcard | proposed |
+| DONE | Host quick wins: `pendantctl` USB JSON-RPC + TUI/live dashboard; virtual mic bridge (`tools/audio/pendant_mic.py`); voice memo→Ogg/WAV+Markdown local transcript (`tools/audio/memo_export.py`); MQTT/HA telemetry bridge; low-power regression gate; `vendor/limitful` fork submodule | host/wildcard | **done, hardware/host-tested; see `docs/evidence/host-quickwins-2026-12-18.md`** |
 | P2 | Ambient VAD + pre-roll, multi-day ring/retention, low-power sleep/System-OFF/wake, USB HID profile, IMU low-rate, local transcription/MQTT/HA glue | product/UX/wildcard/host | proposed |
 | P3 | Boot shim + dual-slot OTA + rollback/power-cut drills; BLE HID; haptic (if hardware verified); NAND long-recording backend; stock-compat adapter; optional extensions | OTA/UX/product | design only |
 

@@ -150,9 +150,10 @@ reboot regression steps.
 - `docs/` — protocol maps, audits, RE notes, design material
 - `REPRODUCE.md` — current build/flash/test runbook
 - `tools/usb/` — probe-free shell/BLE/RAM/exec/payload tools
-- `tools/audio/` — local FlashPage → WAV decoder
+- `tools/host/` — `pendantctl` USB status/watch/JSON-RPC, MQTT/HA BLE bridge, low-power baseline gate
+- `tools/audio/` — local FlashPage → WAV decoder, live USB mic bridge, memo export + local transcript
 - `sim/` — Renode pre-lock harnesses
-- `vendor/limitful` — vendored MIT local client engine
+- `vendor/limitful` — git submodule of our fork [`umgbhalla/limitful`](https://github.com/umgbhalla/limitful) (MIT local client engine; parent `andreibondarev/limitful`)
 - `refs/`, `dumps/`, `build/` — gitignored local reference/dump/build data
 
 ## Constraints

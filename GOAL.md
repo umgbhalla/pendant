@@ -562,8 +562,10 @@ executed on the device over serial recovery. See
 - Overview: `README.md`, `docs/project-summary-2026-12-18.md`,
   `docs/architecture-and-roadmap-2026-12-18.md`, `docs/swarm-synthesis-2026-12-18.md`
   (merged 6-agent product/UX/host/OTA/power/idea synthesis),
-  `docs/evidence/README.md` (evidence index), `REPRODUCE.md` (build/flash/test/
-  recovery runbook)
+  `docs/evidence/README.md` (evidence index), `docs/evidence/host-quickwins-2026-12-18.md`
+  (pendantctl/MQTT/mic/memo/baseline tests + fork submodule), `REPRODUCE.md`
+  (build/flash/test/recovery runbook), `tools/host/README.md`,
+  `tools/audio/README.md`
 - Closeout: all child research/subagent sessions are finished/idle with outputs
   integrated into `docs/`; no active subagent or hardware operation remains.
   Final app idle after cold-reboot regression: BLE disconnected/advertising,
