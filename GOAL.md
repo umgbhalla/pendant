@@ -115,9 +115,12 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       corruption rejection, bad blocks, wrap eviction; plaintext flag rejected;
       60 s record = 204,360 B sealed = 51 pages fits one 256 KiB block, 8 h =
       480 blocks/120 MiB, 12 h = 720 blocks/180 MiB) —
-      `docs/evidence/nand-ring-sim-2026-12-18.md`. No hardware NAND
-      probe/write/erase done; device probe/readback still gated on confirmed
-      pin map and owner approval/bench completion.
+      `docs/evidence/nand-ring-sim-2026-12-18.md`. RePendant pin map resolved and
+      one-shot **read-only `nandprobe`** built offline (0x9F ID only; no
+      write/erase/program opcodes; raw 504,208 B/signed 504,358 B) —
+      `docs/evidence/nand-readonly-probe-2026-12-18.md`. Hardware run pending
+      60-min bench completion; then owner-approved raw backup before any
+      scratch erase/program.
 - [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
       now captures real native PDM→Opus CELT (24 kbit/s, 2 s segments) and seals
       each segment in RAM via HPKE before committing only encrypted containers;
