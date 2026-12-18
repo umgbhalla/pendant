@@ -185,21 +185,16 @@ partition layout overwrote the previous seq1–5 records (they lived at the old
 `0x90000` storage start, now inside the app slot); the new capture/store/sync
 path is verified on the relocated 18-slot partition.
 
-## Remaining blocker for STA association/local transport
+## Follow-up (resolved 2026-12-18)
 
-WPA2 association + DHCP + `wlanudp` transport could **not** be executed on
-hardware yet because this session has no AP credentials or local test AP/hotspot
-(the host has no passwordless local AP setup and the visible BSSes are secured).
-Needed from the owner: SSID + passphrase of a local test AP/hotspot (or enable a
-temporary hotspot on the laptop/phone). Then run:
-
-```text
-uart:~$ wlansta <ssid> <passphrase>
-uart:~$ wlanstatus
-uart:~$ wlanudp <host_ip> <udp_port> <payload>
-```
-
-against a host UDP echo responder bound on the same LAN to verify WPA2
-association, DHCP-bound IPv4 address, and bidirectional local transport.
-BLE GATT transport remains after that (still needs net-core BLE controller
-image and host stack budget).
+**Superseded:** WPA2 association + DHCP + `wlanudp` were later executed on
+hardware with the owner-provided test AP after fixing `wlansta` to poll real
+`WIFI_IFACE_STATUS` + preferred IPv4 instead of relying on an unobserved NCS
+hostap connect-result event. Final evidence: `wlansta` reported
+`WLANSTA_DONE ok=1 stage=dhcp ip=192.168.1.36`, `wlanstatus` state=9/chan=40,
+and `wlanudp` completed a bidirectional host echo
+(`docs/evidence/device-wifi-sta-udp-2026-12-18.md`). BLE GATT transport and
+stock envelope/audio framing were also implemented and verified
+(`docs/evidence/device-ble-proto-audio-2026-12-18.md`). This early doc's
+18-slot/old-layout regression excerpts are historical; current layout is 5
+audio slots (`0xDE000..0xE8000`).

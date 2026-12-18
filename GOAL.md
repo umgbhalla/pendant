@@ -1,6 +1,6 @@
 # GOAL — own the Limitless Pendant firmware, purely through software
 
-Status: **APPCORE OWNED** · updated 2026-12-18 · owner's own device · local-only · no probe/SWD.
+Status: **WIN STATE 3 ACHIEVED** (app + net cores owned; local audio, BLE audio transport, Wi-Fi STA/DHCP/UDP hardware-verified) · updated 2026-12-18 · owner's own device · local-only · no probe/SWD.
 
 ## The goal (top line)
 
@@ -14,21 +14,23 @@ Win state, in order:
 2. **Own the loader / trust root** — **ACHIEVED 2026-12-18**: stock MCUboot at
    `0x0–0x13FFF` replaced over USB by our loader (`build/custom-fw`, our ECDSA key)
    which validates and boots our signed app at `0x14000`.
-3. **Own the rest of the device** — IN PROGRESS (2026-12-18): app-side retention
+3. **Own the rest of the device** — **ACHIEVED 2026-12-18**: app-side retention
    recovery trigger, own net-core image + app/net-core IPC/recovery policy, local
    PDM microphone capture, live Opus 1.6.1 fixed-point encoding, durable
    OPNDOP1 segment framing/storage, RFC 9180 HPKE sealing of stored segments,
    live local protobuf-framed streaming over USB, stored-page
-   FlashPage/StorageBufferMsg protobuf sync over USB, AND nRF7002 full
-   system/STA driver + WPA2 supplicant + internal-flash 96 KiB RPU firmware
-   partition, AND net-core HCI controller + app BLE GATT transport with stock
+   FlashPage/StorageBufferMsg protobuf sync over USB, nRF7002 full system/STA
+   driver + WPA2 supplicant + internal-flash 96 KiB RPU firmware partition, AND
+   net-core HCI controller + app BLE GATT transport with stock
    `BLEMessageFromPendantToNative` envelope framing and
-   `StorageBufferMsg`/`RealTimeAudioData` audio protobufs are implemented; the
-   system-mode RPU patch upload/CRC/persistence, live system-mode `wlanscan`,
-   `wlanstatus`, BLE advertising/GATT MTU 247/reconnect/persistence, and stock
-   BLE batch/live audio framing are hardware-verified. NEXT: real WPA
-   association + DHCP + `wlanudp` transport (needs local AP
-   SSID/passphrase/hotspot), and recipient-key enrollment UX.
+   `StorageBufferMsg`/`RealTimeAudioData` audio protobufs are implemented and
+   hardware-verified. The final required transport evidence is also done:
+   `wlansta` associated to a real WPA2 AP, obtained `192.168.1.36` via DHCPv4,
+   and `wlanudp` completed a bidirectional host echo over IPv4/UDP
+   (`docs/evidence/device-wifi-sta-udp-2026-12-18.md`). Remaining optional
+   hardening (not required for win state 3): Wi-Fi credential persistence,
+   BLE SMP bonding/encryption, recipient-key enrollment UX, and HPKE→stock
+   `EncryptedBytes` mapping.
 
 The software-only pre-lock bridge was **zcbor recursion → idle exception-frame
 hijack → SRAM shellcode → NVMC loader rewrite**, proven in Renode/Unicorn and then
@@ -380,9 +382,21 @@ executed on the device over serial recovery. See
   `scan_status=0 scan_done=1 wait_rc=0 rc=0`; `wlanstatus` returned
   `probe_rc=0 state=0` (`docs/evidence/device-wifi-nrf7002-sta-2026-12-18.md`).
   Implemented commands: `wlanpatch info|erase|write|crc`, `wlansta <ssid> [psk]`,
-  `wlanstatus`, `wlanudp <ip> <port> <payload>`. **Blocked:** real WPA2
-  association/DHCP/UDP transport needs a local test AP SSID/passphrase or
-  hotspot from the owner.
+  `wlanstatus`, `wlanudp <ip> <port> <payload>`. **Final STA/DHCP/UDP hardware
+  verification (2026-12-18):** with the owner-provided test AP, `wlansta` after
+  the polling fix reported `WLANSTA_CONNECT_RESULT wait_rc=0 done=1 status=9
+  connected=1`, `WLANSTA_DHCP wait_rc=0 bound=1 ip=192.168.1.36`,
+  `WLANSTA_DONE ok=1 stage=dhcp ssid=Airtel_kush_8093 ip=192.168.1.36`
+  (`wlanstatus` state=9, chan=40, rssi=-54, sec=1). Host UDP responder at
+  `192.168.1.15:39000` received `pendant-wifi-udp-echo-2` from
+  `192.168.1.36:60815` and `wlanudp` returned `sent=23 poll_rc=1 recv=28
+  reply=ECHO:pendant-wifi-udp-echo-2 rc=0`
+  (`docs/evidence/device-wifi-sta-udp-2026-12-18.md`; logs
+  `wifi-sta-udp-final-2026-12-18.log`,
+  `wifi-udp-reboot-regression-2026-12-18.log`). Note: the NCS hostap
+  connect-result event was not received by the app callback, so `wlansta` now
+  polls real `WIFI_IFACE_STATUS` + preferred IPv4 instead; credentials are not
+  persisted across reboot.
 - **BLE GATT transport + stock audio envelope — DONE + hardware-verified
   (2026-12-18):** own 126,244 B B0N-signed net-core HCI controller
   (`build/custom-ble-net`, built from NCS `hci_ipc`, own net key; offline B0N
@@ -412,14 +426,16 @@ executed on the device over serial recovery. See
   alongside `wlanpatch info`, `wlanstatus probe_rc=0`, `wlanscan` real BSSes,
   and `micsync 1`. Final layout: app slot `0x14000..0xDE000` (0xCA000 =
   827,392 B max incl. embedded controller), audio `0xDE000..0xE8000` (0xA000 =
-  5 slots), nRF70 patch `0xE8000..0x100000`. Footprint: **FLASH 824,764 /
-  827,226 B (99.70%, 2,462 B free)**, **RAM 448,640 / 450,560 B (99.57%,
-  1,920 B free)**; raw app CRC32 `0x8d51574d` sha256 `e61d7b14…97b0`; signed
-  app 824,916 B CRC32 `0x488bfcb1` sha256 `c097b583…5b50`, `imgtool verify` OK
-  (digest `f12349b5…83bc`), uploaded via loader recovery in 70.0 s
-  (`update-app-ble-proto-2026-12-18.log`), loader unchanged `fee2b4dc…d010`;
+  5 slots), nRF70 patch `0xE8000..0x100000`. Final footprint: **FLASH 824,436 /
+  827,226 B (99.66%, 2,790 B free)**, **RAM 448,544 / 450,560 B (99.55%,
+  2,016 B free)**; raw app CRC32 `0x69395116` sha256 `c5fe16a5…f981`; signed
+  app 824,588 B CRC32 `0xbdb1c870` sha256 `26245304…617a`, `imgtool verify` OK
+  (digest `b81f5a5c…1105`), uploaded via loader recovery in 69.8 s
+  (`update-app-wifi-udp-2026-12-18.log`), loader unchanged `fee2b4dc…d010`;
   generic `device`/`date`/`devmem`/thread shell commands were disabled to fit
-  BLE.
+  BLE. Final-app post-reboot BLE envelope test
+  (`ble-proto-bleak-test-final-2026-12-18.log`) still passed `BATCH_OK=True`,
+  `RT_OK=True`, `RT_AFTER_STOP_MSGS=0`, `FINAL_RC=0`.
 - **Net core:** currently our B0N-signed **126,244 B HCI IPC controller** at
   `0x01008800` (`build/custom-ble-net/signed_by_b0_ble.bin`, raw 126,068 B,
   sha256 `c32917dc…c9` / signed `cf380f23…802`) with `NET1` heartbeat at
@@ -470,17 +486,20 @@ executed on the device over serial recovery. See
   config/transport; use the reconstructed vendor source map
   (`docs/vendor-app-source-recovery.md`, `docs/ble-protocol.md`,
   `docs/firmware-re-static.md`) for protocol-compatible pieces where needed.
-- **Wi-Fi (nRF7002) — full system/STA driver + internal RPU patch DONE
-  (2026-12-18):** `wlanpatch` uploads/crcs the 87,522 B system-mode
-  `default/nrf70.bin` patch into internal `0xE8000..0x100000`; app auto-loads it
-  in 4 KiB chunks with SHA-256 check. `wlanscan` returns real 2.4/5 GHz APs
-  (`scan_status=0 scan_done=1 rc=0`), `wlanstatus` returns `probe_rc=0`,
-  `wlanpatch info` persists across reboot, and `wlansta`/`wlanudp` command
-  wiring is implemented
-  (`docs/evidence/device-wifi-nrf7002-sta-2026-12-18.md`,
-  `docs/evidence/device-wifi-nrf7002-scan-2026-12-18.md`). NEXT: run WPA2
-  association + DHCP + `wlanudp` against a local AP once owner supplies SSID/
-  passphrase or hotspot.
+- **Wi-Fi (nRF7002) — full system/STA driver + internal RPU patch + WPA2
+  association + DHCP + local UDP transport DONE (2026-12-18):** `wlanpatch`
+  uploads/crcs the 87,522 B system-mode `default/nrf70.bin` patch into internal
+  `0xE8000..0x100000`; app auto-loads it in 4 KiB chunks with SHA-256 check.
+  `wlanscan` returns real 2.4/5 GHz APs (`scan_status=0 scan_done=1 rc=0`),
+  `wlanstatus` returns `probe_rc=0`, and `wlanpatch info` persists across
+  reboot. With the owner-provided test AP, `wlansta` now reports
+  `WLANSTA_DONE ok=1 ... ip=192.168.1.36` and `wlanudp` completes a
+  bidirectional host echo (`sent=23 poll_rc=1 recv=28
+  reply=ECHO:pendant-wifi-udp-echo-2 rc=0`)
+  (`docs/evidence/device-wifi-sta-udp-2026-12-18.md`,
+  `docs/evidence/device-wifi-nrf7002-sta-2026-12-18.md`,
+  `docs/evidence/device-wifi-nrf7002-scan-2026-12-18.md`). Wi-Fi credentials
+  and association are not persisted across reboot.
 - **Local audio — capture + Opus + durable storage + HPKE + live protobuf stream DONE (2026-12-18):**
   PDM capture (`micaudio`), live Opus 1.6.1 fixed-point encoding (`micaudio_opus`,
   CELT low-delay, ~13.8 ms/frame), `OPNDOP1` v1 segment framing, durable
@@ -497,8 +516,8 @@ executed on the device over serial recovery. See
   `docs/evidence/device-audio-stream-protobuf-2026-12-18.md`,
   `docs/evidence/device-audio-flashpage-sync-2026-12-18.md`). BLE GATT
   transport with stock envelope framing and `StorageBufferMsg`/
-  `RealTimeAudioData` audio protobufs is now implemented and hardware-verified
-  (see above); NEXT audio work: recipient-key enrollment UX, optional mapping of
+  `RealTimeAudioData` audio protobufs is implemented and hardware-verified
+  (see above); optional future hardening: recipient-key enrollment UX, mapping
   HPKE kind=2 containers to stock AES-GCM `EncryptedBytes`, and encrypted
   BLE SMP bonding (currently the local GATT transport is open).
 - **Recovery safety — DONE (2026-12-18):** app shell `recovery` command sets nRF
@@ -524,7 +543,8 @@ executed on the device over serial recovery. See
   `docs/evidence/device-audio-stream-protobuf-2026-12-18.md`,
   `docs/evidence/device-audio-flashpage-sync-2026-12-18.md`,
   `docs/evidence/device-wifi-nrf7002-probe-2026-12-18.md`,
-  `docs/evidence/device-wifi-nrf7002-scan-2026-12-18.md`
+  `docs/evidence/device-wifi-nrf7002-scan-2026-12-18.md`,
+  `docs/evidence/device-wifi-sta-udp-2026-12-18.md`
 - Exploit: `docs/zcbor-idle-hijack-exploit.md`, `docs/prelock-exploit-payload-plan.md`,
   `build/exploit-final-sim/`, `build/zcbor-exploit/`, `build/exploit-payload/`
 - Adversarial verification: `docs/adversarial-verify-idle-frame-exploit-2026-12-18.md`
