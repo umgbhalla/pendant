@@ -25,13 +25,14 @@ final pendant app:  824,588 B signed / 824,436 B raw   imgtool verify OK
 loader:             53,672 B  sha256 fee2b4dc…d010     unchanged
 http://device:      /dev/cu.usbmodem1101 · CEEC651DF709FDA6 (renumbers on boot)
 USB:                app 2FE3:0111 “Pendant Own App” · recovery 2FE3:0110
-power build:        261,047 B signed · 2FE3:0112 “Pendant Power Monitor”
+power build:        264,943 B signed · 2FE3:0112 “Pendant Power Monitor” · BLE LED control + telemetry
 ```
 
 - Goal tracker: [`GOAL.md`](GOAL.md)
 - Complete work summary: [`docs/project-summary-2026-12-18.md`](docs/project-summary-2026-12-18.md)
 - Evidence index: [`docs/evidence/README.md`](docs/evidence/README.md)
 - Architecture, apps, OTA & roadmap: [`docs/architecture-and-roadmap-2026-12-18.md`](docs/architecture-and-roadmap-2026-12-18.md)
+- Swarm synthesis (product thesis, UX pins, host PLP/1, OTA shim, power plan): [`docs/swarm-synthesis-2026-12-18.md`](docs/swarm-synthesis-2026-12-18.md)
 - Build/flash/test runbook: [`REPRODUCE.md`](REPRODUCE.md)
 
 ## Internal flash (1 MiB)
@@ -167,7 +168,8 @@ reboot regression steps.
 ## Current device state
 
 - Device runs the **Pendant Power Monitor** build on battery when unplugged
-  (BLE address `F6:CE:36:12:34:57`, USB `2FE3:0112` when connected).
+  (BLE address `F6:CE:36:12:34:58`, USB `2FE3:0112` when connected; BLE LED
+  control `632de012` + telemetry verified).
 - The full pendant app remains in `build/custom-fw/build/src/zephyr/zephyr.signed.bin`
   and can be restored through loader recovery at any time.
 - Optional hardening: Wi-Fi credential persistence, BLE SMP bonding/encryption,

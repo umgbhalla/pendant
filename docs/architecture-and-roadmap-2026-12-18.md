@@ -3,6 +3,9 @@
 Working design document for building on the owned Limitless Pendant. This is a
 proposal and idea map, not a claim that every item is implemented. Verified
 current state is in `README.md`, `GOAL.md`, and `docs/evidence/`.
+See [`swarm-synthesis-2026-12-18.md`](swarm-synthesis-2026-12-18.md) for the
+merged 6-agent product thesis, pin corrections, PLP/1 host plan, OTA boot-shim
+layout, clean-firmware power plan, and LED A/B result.
 
 ## 1. Control boundary — what is already ours
 

@@ -27,7 +27,7 @@ binaries). The live goal tracker is `../../GOAL.md`; complete closeout summary i
 | 17 | `device-ble-gatt-nrf5340-2026-12-18.md` | **DONE** | own net-core HCI controller built/signed/embedded/PCD-recovered; GATT stock UUIDs/name/address/MTU 247; bleak write/notify/reconnect/reboot (initial echo transport superseded by #18) |
 | 18 | `device-ble-proto-audio-2026-12-18.md` | **DONE** | stock `BLEMessageFromNative/PendantToNative` envelope; batch `StorageBufferMsg` + live `RealTimeAudioData`; 2-fragment command reassembly; stop + reboot verified |
 | 19 | `adversarial-idle-frame-verify-2026-12-18/` | offline proof | independent zcbor idle-frame exploit verification artifacts |
-| 20 | `device-power-telemetry-2026-12-18.md` | **DONE (diagnostic)** | clean BLE-only power-monitor firmware: BQ27427 read-only gauge + CPU load + net heartbeat telemetry over BLE; USB charging vs battery-only heat/current evidence |
+| 20 | `device-power-telemetry-2026-12-18.md` | **DONE (diagnostic)** | clean BLE-only power-monitor firmware: BQ27427 read-only gauge + CPU load + net heartbeat telemetry over BLE; RGB LED + BLE control (`632de012`); USB charging vs battery-only heat/current; controlled off→green→off LED A/B |
 
 ## Final app / device reference
 

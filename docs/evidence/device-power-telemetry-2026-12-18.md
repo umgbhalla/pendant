@@ -116,5 +116,39 @@ net_hb 2061 -> 3855 (steady 10 Hz; 20 counts per 2 s)
   auto-start with low-power disabled, WPA supplicant/activity, fast BLE
   advertising, and USB charging while plugged in — not raw app-core compute.
 
+## Follow-up: RGB LED control + controlled A/B LED power test
+
+A second iteration of the clean power firmware added RGB PWM control
+(`build/power-fw/src/src/led.c`, board PWM0: red P0.26 CH0, green P0.27 CH1,
+blue P0.25 CH2, period 500 us), shell `led [r g b | off]` (0..255), and a BLE
+control characteristic `632de012-604c-446b-a80f-7963e950f3fb` (3-byte write
+RGB; open for this diagnostic build) under the telemetry service. BLE fixed
+address moved `…:57` → `…:58` to avoid macOS GATT cache from the prior build.
+
+- Final iteration build: raw **264,792 B**, signed **264,943 B**; FLASH
+  264,792 / 827,226 B (32.01%), RAM 173,768 / 450,560 B (38.57%); `imgtool
+  verify` OK (digest
+  `2df82f105b927cd9a19c941a98878f717a5f7403eea918c4b94505e56f4b779b`);
+  loader unchanged.
+- Hardware LED control verified via shell `led 0 255 0` → `LED r=0 g=255 b=0
+  rc=0`, and via BLE writes from `build/power-fw/ble_led_power_test.py`.
+- An earlier uncontrolled 75 s LED-on capture right after USB unplug showed
+  4223→4193 mV (-30 mV) but that window included post-charge relaxation.
+- Controlled continuous A/B on battery (`build/power-fw/ble-led-power-ab-2026-12-18.log`,
+  `build/power-fw/battery-log-led-ab-2026-12-18.csv`, 69 samples; waits for
+  `charging=0` then 45 s off / 60 s green / 30 s off):
+
+```text
+phase  duration  voltage        slope        temperature      CPU max
+off1   44.1 s    4209 → 4204 mV  -6.8 mV/min  27.65 → 26.75 C  0.1%
+green  56.2 s    4204 → 4200 mV  -4.3 mV/min  26.75 → 26.15 C  0.1%
+off2   28.1 s    4200 → 4200 mV   0.0 mV/min  26.15 → 26.15 C  0.1%
+```
+
+Conclusion: full green LED (0/255/0) has no measurable battery voltage-slope
+cost beyond noise in this test; earlier apparent drop was relaxation. Temperature
+continued falling toward room; CPU remained 0–0.1%; charging=0 and gauge errors=0
+throughout. BLE LED control works for remote A/B tests.
+
 Logs are local gitignored under `build/power-fw/`; this document records the
 observed values and reproducibility.

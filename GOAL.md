@@ -533,27 +533,37 @@ executed on the device over serial recovery. See
   BQ27427 sampling on I2C1 (SDA P1.06/SCL P1.14), Zephyr CPU_LOAD permille,
   net-core heartbeat, standard Battery Service `0x180F/0x2A19` + custom
   telemetry characteristic `632de010/632de011` (32-byte packet), and USB shell
-  (`battery`, `telemetry`, `blestatus`, `recovery`, `reboot`). Signed image
-  261,047 B raw 260,896 B (31.54% flash, 38.55% RAM), `imgtool verify` OK,
-  flashed and hardware-verified (`2FE3:0112` Pendant Power Monitor, BLE
-  `F6:CE:36:12:34:57`). USB charging: +88–89 mA, 4181–4188 mV, 33.4–33.8 °C,
-  CPU 0.0%. Battery-only 3 min: 4101→4093 mV, 29.75→26.95 °C, CPU 0–0.1%
-  (avg ~0.034%), net heartbeat steady 10 Hz, no errors. Full/current app heat
-  suspects: nRF7002 Wi-Fi auto-start + `CONFIG_NRF_WIFI_LOW_POWER=n`, WPA
-  supplicant, fast BLE advertising, USB charging. Evidence:
+  (`battery`, `telemetry`, `blestatus`, `recovery`, `reboot`). Initial build:
+  signed 261,047 B raw 260,896 B (31.54% flash, 38.55% RAM). Hardware-verified
+  (`2FE3:0112` Pendant Power Monitor). USB charging: +88–89 mA, 4181–4188 mV,
+  33.4–33.8 °C, CPU 0.0%. Battery-only 3 min: 4101→4093 mV, 29.75→26.95 °C,
+  CPU 0–0.1% (avg ~0.034%), net heartbeat steady 10 Hz, no errors. Follow-up
+  build added RGB PWM LED (`led.c`, shell `led`, board red P0.26/green P0.27/
+  blue P0.25) + BLE control characteristic `632de012`, fixed BLE
+  `F6:CE:36:12:34:58`, signed 264,943 B raw 264,792 B (32.01% flash, 38.57%
+  RAM), `imgtool verify` OK digest `2df82f10…779b`. Controlled battery A/B
+  (off → green 255 → off): off -6.8 mV/min, green -4.3 mV/min, off 0 mV/min;
+  temp 27.65→26.75→26.15 °C cooling; CPU 0–0.1%; no measurable LED battery
+  cost beyond noise (earlier -30 mV was post-charge relaxation). Evidence:
   `docs/evidence/device-power-telemetry-2026-12-18.md`.
-- **Design roadmap:** `docs/architecture-and-roadmap-2026-12-18.md` covers apps,
-  integrations, feature control, OTA options with the fixed loader (USB recovery
-  vs RAM writer vs signed shim + dual-slot), clean modular C/Zephyr profiles,
-  power fixes, and remaining hardware unlocks; refreshed visual `README.md`.
+- **Design roadmap + swarm synthesis:** `docs/architecture-and-roadmap-2026-12-18.md`
+  and `docs/swarm-synthesis-2026-12-18.md` cover product thesis (open local-first
+  memory pendant, Private Moment Loop MVP, opt-in Ambient, NAND P0 gate,
+  seal-before-commit), apps/integrations/PLP/1 host bridge, feature control,
+  OTA boot-shim design (64 KiB boot region + dual 332 KiB app slots + 32 KiB
+  NVS + 16 KiB boot metadata, K_load/K_app/K_owner/K_dev), clean modular
+  C/Zephyr profiles, power fixes, pin corrections (haptic blocked/blue LED
+  P0.25; loader button-wake conflict), and hardware unlocks; refreshed visual
+  `README.md`.
 
 ## Working files
 
 - Tracker: `GOAL.md` (this file)
 - Overview: `README.md`, `docs/project-summary-2026-12-18.md`,
-  `docs/architecture-and-roadmap-2026-12-18.md` (ideas/apps/integration/OTA/
-  feature-control/clean-firmware roadmap), `docs/evidence/README.md` (evidence
-  index), `REPRODUCE.md` (current build/flash/test/recovery runbook)
+  `docs/architecture-and-roadmap-2026-12-18.md`, `docs/swarm-synthesis-2026-12-18.md`
+  (merged 6-agent product/UX/host/OTA/power/idea synthesis),
+  `docs/evidence/README.md` (evidence index), `REPRODUCE.md` (build/flash/test/
+  recovery runbook)
 - Closeout: all child research/subagent sessions are finished/idle with outputs
   integrated into `docs/`; no active subagent or hardware operation remains.
   Final app idle after cold-reboot regression: BLE disconnected/advertising,
