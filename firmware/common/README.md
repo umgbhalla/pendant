@@ -29,6 +29,8 @@ features.h    opt-in profile capability flags; invariant macros for no covert
 ```
 
 Host check: `firmware/tests/run_host_tests.sh` (compiles with `cc`, no device).
-Integration next: profiles include `firmware/common/CMakeLists.txt` source vars
-and map real button/gauge/storage/sync events to these transitions after each
-hardware truth gate; auth/security can stay minimal for now.
+Integration: `firmware/moment/` now wires these FSMs to real button/gauge/LED,
+native PDM→Opus capture, and RAM-seal-before-encrypted-commit storage. Reusable
+tracked firmware building blocks also live under `common/audio/` (DMIC + pinned
+Opus 1.6.1 fixed-point), `common/storage/` (OPNDOP1 slot store + OPNDES1 header),
+and `common/crypto/` (HPKE PSA sender). Auth/security remains minimal per owner.

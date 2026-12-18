@@ -32,6 +32,7 @@ binaries). The live goal tracker is `../../GOAL.md`; complete closeout summary i
 | 22 | `firmware-foundation-2026-12-18.md` | **DONE (P0.1)** | clean power-monitor source moved to tracked `firmware/power-monitor/` with configurable paths; `tools/build-power-fw.sh` rebuild raw image bit-identical (`64920f1a…b7c6`), `imgtool verify` OK, signed 264,943 B |
 | 23 | `firmware-state-machines-2026-12-18.md` | **DONE (host-only)** | tracked pure-C capture/storage/power/UX FSMs + feature flags in `firmware/common/`; host check passes; read-only swarm review fixes; safe build-cache cleanup 541→417 MiB preserving keys/images/logs |
 | 24 | `firmware-moment-profile-2026-12-18.md` | **DONE (hardware)** | clean `firmware/moment/` profile wires FSMs + read-only button P1.05/RGB `hwprobe`; 257,536 B raw/257,687 B signed, `imgtool verify` OK; flashed via unchanged loader as USB `2FE3:0113`; shell state/FSM/LED paths verified; C/Zephyr architecture decision recorded |
+| 25 | `firmware-moment-audio-2026-12-18.md` | **DONE (hardware)** | native PDM→Opus CELT→HPKE seal-before-commit in clean moment profile; 3 encrypted 2 s segments captured, host HPKE Open/OPNDOP1 validate/WAV/Ogg/local transcript OK; 500,268 B raw (60.48% flash), 317,860 B RAM (70.55%); loader unchanged; NAND scratch-gate plan linked separately |
 
 ## Final app / device reference
 

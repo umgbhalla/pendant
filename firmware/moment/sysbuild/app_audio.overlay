@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * App-only microphone overlay: PDM mic on P0.04 (CLK) / P0.05 (DIN), power
+ * enable P1.01 (active high). Matches the verified pendant pin map.
+ */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
+
+/ {
+	pendant_mic_power: zephyr,user {
+		gpios = <&gpio1 1 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&pinctrl {
+	pendant_pdm_default: pendant-pdm-default {
+		group1 {
+			psels = <NRF_PSEL(PDM_CLK, 0, 4)>,
+				<NRF_PSEL(PDM_DIN, 0, 5)>;
+		};
+	};
+	pendant_pdm_sleep: pendant-pdm-sleep {
+		group1 {
+			psels = <NRF_PSEL(PDM_CLK, 0, 4)>,
+				<NRF_PSEL(PDM_DIN, 0, 5)>;
+			low-power-enable;
+		};
+	};
+};
+
+&pdm0 {
+	status = "okay";
+	pinctrl-0 = <&pendant_pdm_default>;
+	pinctrl-1 = <&pendant_pdm_sleep>;
+	pinctrl-names = "default", "sleep";
+	clock-source = "PCLK32M_HFXO";
+	queue-size = <4>;
+};

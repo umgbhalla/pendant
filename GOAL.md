@@ -107,11 +107,23 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       IMU/NAND/haptic remain explicitly unverified (no guessed pins driven).
       Physical button press still untested (shell `fsm tap|hold` exercises the
       same event path). Evidence: `docs/evidence/firmware-moment-profile-2026-12-18.md`.
-- [ ] **NAND scratch gate:** read-only backup/plan, own ring/FTL, ≥8 h sealed
-      capacity at 24 kbit/s, power-cut safety, zero lost committed segments.
-- [ ] **Streaming capture + seal-before-commit bench:** continuous PDM→Opus→
-      seal→commit path with ≥60 min capture, 0 overruns; owner-key enrollment
-      design; no plaintext committed.
+- [~] **NAND scratch gate:** design + hardware test plan written
+      (`docs/nand-scratch-gate-plan-2026-12-18.md`: known/degraded-die facts,
+      own raw-range guardrails, ≥8 h/480-block math, seal-before-commit block
+      ordering, host/device power-cut matrix). No NAND probe/write/erase done
+      yet; owner approvals required before ID probe/backup/first erase-program.
+      Next host-only piece: ring/FTL + simulated-NAND fault-injection harness.
+- [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
+      now captures real native PDM→Opus CELT (24 kbit/s, 2 s segments) and seals
+      each segment in RAM via HPKE before committing only encrypted containers;
+      hardware-verified 3 consecutive segments, host Open/decode/local transcript
+      OK, `plaintext_committed=0` invariant throughout; build 500,268 B raw
+      (60.48% flash) / 317,860 B RAM (70.55%), loader unchanged, flashed 42.5 s
+      as USB `2FE3:0113`. Evidence:
+      `docs/evidence/firmware-moment-audio-2026-12-18.md`. Native capture kept
+      on-device (PDM DMIC + Opus fixed-point; no extra capture processing).
+      Remaining: ≥60 min continuous overrun bench, durable star markers in
+      sealed records, owner-key enrollment UX, NAND scratch gate.
 - [ ] **External energy/thermal baseline** and VBUS-aware USB policy; remove
       unconditional `usb_enable(NULL)` only after VBUS detection truth.
 - [x] **Shared behavior state-machine core:** tracked `firmware/common/` pure-C

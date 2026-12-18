@@ -67,3 +67,19 @@ for STT only; the exported WAV is untouched.
 ```
 
 Encrypted (`kind=2`) records are reported as skipped rather than misdecoded.
+
+## Sealed container read + host HPKE Open
+
+`sealed_read.py` reads an encrypted `OPNDES1` container from the clean
+`firmware/moment` profile over USB (`sealed read <seq>`), opens RFC 9180 base
+mode on the host with the local owner private key
+(`build/custom-fw/hpke-recipient-2026-12-18.pem`, gitignored), validates the
+OPNDOP1 plaintext, and optionally decodes to WAV/Ogg:
+
+```sh
+.venv/bin/python tools/audio/sealed_read.py --seq 4 \
+  --out-wav build/moment-fw/seq4.wav --out-ogg build/moment-fw/seq4.ogg
+```
+
+The device keeps plaintext in RAM only; host decrypt/decode is verification,
+not part of the capture path.

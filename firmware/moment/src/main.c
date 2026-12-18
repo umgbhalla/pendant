@@ -20,6 +20,7 @@
 #include "battery.h"
 #include "hwprobe.h"
 #include "led.h"
+#include "moment_audio.h"
 #include "pendant/capture_fsm.h"
 #include "pendant/power_fsm.h"
 #include "pendant/storage_fsm.h"
@@ -33,6 +34,10 @@ static struct pendant_power g_power;
 static K_MUTEX_DEFINE(g_lock);
 static enum pendant_led_pattern g_last_pattern = PENDANT_LED_OFF;
 static bool g_star_flash;
+static bool g_audio_busy;
+static volatile bool g_audio_stop;
+static uint32_t g_audio_segments;
+static K_SEM_DEFINE(g_audio_start_sem, 0, 1);
 
 static void update_ux_locked(void);
 static enum pendant_capture_action
@@ -93,6 +98,11 @@ static void update_ux_locked(void)
 static enum pendant_capture_action
 apply_capture_event_locked(enum pendant_capture_event ev)
 {
+	if (ev == PENDANT_CAP_EV_TAP && g_audio_busy &&
+	    g_cap.state == PENDANT_CAPTURE_IDLE) {
+		printk("MOMENT_AUDIO: previous session still finalizing; tap ignored\n");
+		return PENDANT_CAP_ACT_NONE;
+	}
 	enum pendant_capture_action act = pendant_capture_event(&g_cap, ev);
 
 	printk("MOMENT_FSM: capture ev=%d act=%d state=%s stars=%u session=%u\n",
@@ -101,13 +111,20 @@ apply_capture_event_locked(enum pendant_capture_event ev)
 
 	switch (act) {
 	case PENDANT_CAP_ACT_START_MOMENT:
-		(void)apply_storage_event_locked(PENDANT_STORAGE_EV_BEGIN_SEGMENT);
+		if (g_audio_busy) {
+			printk("MOMENT_AUDIO: busy; start ignored\n");
+		} else {
+			g_audio_stop = false;
+			g_audio_busy = true;
+			k_sem_give(&g_audio_start_sem);
+			printk("MOMENT_AUDIO: session start requested\n");
+		}
 		break;
 	case PENDANT_CAP_ACT_SAVE_MOMENT:
 	case PENDANT_CAP_ACT_STOP_AMBIENT:
-		if (g_storage.state == PENDANT_STORAGE_ACQUIRING ||
-		    g_storage.state == PENDANT_STORAGE_SEALING) {
-			(void)apply_storage_event_locked(PENDANT_STORAGE_EV_ABORT);
+		if (g_audio_busy) {
+			g_audio_stop = true;
+			printk("MOMENT_AUDIO: stop requested; finalizing segment\n");
 		}
 		break;
 	case PENDANT_CAP_ACT_WRITE_STAR:
@@ -117,6 +134,9 @@ apply_capture_event_locked(enum pendant_capture_event ev)
 		k_work_reschedule(&star_done_work, K_MSEC(120));
 		break;
 	case PENDANT_CAP_ACT_FAULT_LATCH:
+		if (g_audio_busy) {
+			g_audio_stop = true;
+		}
 		(void)apply_storage_event_locked(PENDANT_STORAGE_EV_FAULT);
 		break;
 	case PENDANT_CAP_ACT_RECOVER:
@@ -187,6 +207,100 @@ static void button_thread(void *p1, void *p2, void *p3)
 	}
 }
 
+static void audio_capture_thread(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	for (;;) {
+		k_sem_take(&g_audio_start_sem, K_FOREVER);
+		printk("MOMENT_AUDIO: capture worker started segment_ms=%u\n",
+		       (unsigned)PENDANT_AUDIO_SEGMENT_MS);
+
+		for (;;) {
+			k_mutex_lock(&g_lock, K_FOREVER);
+			bool stop = g_audio_stop;
+			enum pendant_storage_state st = g_storage.state;
+
+			if (!stop && st == PENDANT_STORAGE_IDLE) {
+				(void)apply_storage_event_locked(PENDANT_STORAGE_EV_BEGIN_SEGMENT);
+			}
+			k_mutex_unlock(&g_lock);
+			if (stop || st == PENDANT_STORAGE_FAULT) {
+				break;
+			}
+			if (st != PENDANT_STORAGE_IDLE &&
+			    st != PENDANT_STORAGE_ACQUIRING) {
+				break;
+			}
+
+			struct micaudio_opus_segment_info info;
+			int crc = pendant_audio_capture_segment(
+				PENDANT_AUDIO_SEGMENT_MS, &info);
+
+			if (crc != 0) {
+				printk("MOMENT_AUDIO: capture failed rc=%d\n", crc);
+				k_mutex_lock(&g_lock, K_FOREVER);
+				if (g_storage.state == PENDANT_STORAGE_ACQUIRING) {
+					(void)apply_storage_event_locked(PENDANT_STORAGE_EV_FAULT);
+				}
+				k_mutex_unlock(&g_lock);
+				break;
+			}
+
+			k_mutex_lock(&g_lock, K_FOREVER);
+			if (g_storage.state != PENDANT_STORAGE_ACQUIRING) {
+				k_mutex_unlock(&g_lock);
+				pendant_audio_wipe_buffer();
+				break;
+			}
+			(void)apply_storage_event_locked(PENDANT_STORAGE_EV_SEGMENT_READY);
+			k_mutex_unlock(&g_lock);
+
+			struct segment_store_meta meta;
+			size_t stored_len = 0U;
+			uint32_t container_len = 0U;
+			int src = pendant_audio_seal_last(&info, &meta,
+							  &stored_len, &container_len);
+
+			if (src != 0) {
+				printk("MOMENT_AUDIO: seal failed rc=%d\n", src);
+				k_mutex_lock(&g_lock, K_FOREVER);
+				(void)apply_storage_event_locked(PENDANT_STORAGE_EV_SEAL_FAIL);
+				k_mutex_unlock(&g_lock);
+				break;
+			}
+			k_mutex_lock(&g_lock, K_FOREVER);
+			(void)apply_storage_event_locked(PENDANT_STORAGE_EV_SEAL_OK);
+			k_mutex_unlock(&g_lock);
+
+			struct segment_store_receipt rec;
+			int arc = pendant_audio_commit_last(stored_len, &meta, &rec);
+
+			k_mutex_lock(&g_lock, K_FOREVER);
+			if (arc != 0) {
+				printk("MOMENT_AUDIO: commit failed rc=%d\n", arc);
+				(void)apply_storage_event_locked(PENDANT_STORAGE_EV_COMMIT_FAIL);
+				k_mutex_unlock(&g_lock);
+				break;
+			}
+			(void)apply_storage_event_locked(PENDANT_STORAGE_EV_COMMIT_OK);
+			g_audio_segments++;
+			k_mutex_unlock(&g_lock);
+			printk("MOMENT_AUDIO: sealed seq=%u stored_len=%u container_len=%u frames=%u packets=%u samples=%u flash_verify=%d rc=0\n",
+			       rec.seq, (unsigned)stored_len, container_len,
+			       info.frames, info.packets, info.samples,
+			       rec.verified ? 1 : 0);
+		}
+
+		k_mutex_lock(&g_lock, K_FOREVER);
+		g_audio_busy = false;
+		k_mutex_unlock(&g_lock);
+		printk("MOMENT_AUDIO: session stopped segments=%u\n", g_audio_segments);
+	}
+}
+
 static void power_thread(void *p1, void *p2, void *p3)
 {
 	ARG_UNUSED(p1);
@@ -233,7 +347,7 @@ static void power_thread(void *p1, void *p2, void *p3)
 static void print_state_locked(const struct shell *sh)
 {
 	shell_print(sh,
-		    "STATE capture=%s storage=%s power=%s ux=%s stars=%u session=%u dropped=%u committed=%u fault=%u plaintext=%d sealed=%d plaintext_committed=%d capture_allowed=%d auto_save=%d",
+		    "STATE capture=%s storage=%s power=%s ux=%s stars=%u session=%u dropped=%u committed=%u fault=%u plaintext=%d sealed=%d plaintext_committed=%d capture_allowed=%d auto_save=%d audio_busy=%d audio_segments=%u",
 		    pendant_capture_state_name(g_cap.state),
 		    pendant_storage_state_name(g_storage.state),
 		    pendant_power_state_name(g_power.state),
@@ -245,7 +359,8 @@ static void print_state_locked(const struct shell *sh)
 		    g_storage.sealed_present ? 1 : 0,
 		    g_storage.plaintext_committed ? 1 : 0,
 		    pendant_power_capture_allowed(&g_power) ? 1 : 0,
-		    pendant_power_auto_save_required(&g_power) ? 1 : 0);
+		    pendant_power_auto_save_required(&g_power) ? 1 : 0,
+		    g_audio_busy ? 1 : 0, g_audio_segments);
 }
 
 static int cmd_state(const struct shell *sh, size_t argc, char **argv)
@@ -340,6 +455,11 @@ static int cmd_fsm(const struct shell *sh, size_t argc, char **argv)
 			return -EINVAL;
 		}
 		k_mutex_lock(&g_lock, K_FOREVER);
+		if (g_audio_busy) {
+			k_mutex_unlock(&g_lock);
+			shell_error(sh, "audio session active; storage is driven by capture worker");
+			return -EBUSY;
+		}
 		enum pendant_storage_action act = apply_storage_event_locked(ev);
 		k_mutex_unlock(&g_lock);
 		shell_print(sh, "FSM storage action=%d", (int)act);
@@ -389,12 +509,15 @@ K_THREAD_STACK_DEFINE(button_stack, 1536);
 static struct k_thread button_thread_data;
 K_THREAD_STACK_DEFINE(power_stack, 2048);
 static struct k_thread power_thread_data;
+K_THREAD_STACK_DEFINE(audio_stack, 16384);
+static struct k_thread audio_thread_data;
 
 int main(void)
 {
 	printk("\nPENDANT_MOMENT_FW boot\n");
 	led_init();
 	battery_init();
+	pendant_audio_init();
 
 	k_mutex_lock(&g_lock, K_FOREVER);
 	pendant_capture_init(&g_cap);
@@ -407,7 +530,13 @@ int main(void)
 
 	net_core_init();
 	int ret = usb_enable(NULL);
-	printk("PENDANT_MOMENT_FW: usb_enable=%d hwprobe=%d\n", ret, hrc);
+	printk("PENDANT_MOMENT_FW: usb_enable=%d hwprobe=%d audio_key=%d\n",
+	       ret, hrc, pendant_audio_owner_key_is_set() ? 1 : 0);
+
+	k_thread_create(&audio_thread_data, audio_stack,
+			K_THREAD_STACK_SIZEOF(audio_stack), audio_capture_thread,
+			NULL, NULL, NULL, 12, 0, K_NO_WAIT);
+	k_thread_name_set(&audio_thread_data, "moment_audio");
 
 	k_thread_create(&power_thread_data, power_stack,
 			K_THREAD_STACK_SIZEOF(power_stack), power_thread,

@@ -6,6 +6,8 @@ add_overlay_dts(${DEFAULT_IMAGE}
 add_overlay_dts(${DEFAULT_IMAGE}
   ${CMAKE_CURRENT_LIST_DIR}/sysbuild/app_sram.overlay)
 add_overlay_dts(${DEFAULT_IMAGE}
+  ${CMAKE_CURRENT_LIST_DIR}/sysbuild/app_audio.overlay)
+add_overlay_dts(${DEFAULT_IMAGE}
   ${CMAKE_CURRENT_LIST_DIR}/sysbuild/app_storage.overlay)
 add_overlay_dts(${DEFAULT_IMAGE}
   ${CMAKE_CURRENT_LIST_DIR}/sysbuild/app_ipc.overlay)

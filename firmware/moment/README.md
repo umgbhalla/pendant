@@ -11,11 +11,22 @@ audio/Wi-Fi/BLE stacks yet and without touching the loader.
   explicitly unverified IMU/NAND/haptic (no guessed pins driven).
 - `state` — capture/storage/power/UX FSM states, stars/sessions, dropped/
   committed counts, plaintext/sealed/plaintext_committed invariants, policy flags.
-- `fsm` — `fsm tap|hold|fault|recover` for capture/UX path; `fsm storage
-  begin|ready|seal_ok|seal_fail|commit_ok|commit_fail|abort|fault|recover` for
-  seal-before-commit storage. Real button thread emits the same tap/hold events.
+- `fsm` — `fsm tap|hold|fault|recover` for capture/UX path; a real capture worker
+  streams native PDM→Opus CELT 2 s segments, seals each in RAM, and commits only
+  encrypted OPNDES1 containers. `fsm storage ...` manual path remains for tests
+  when no audio session is active.
+- `sealed list` / `sealed read <seq>` — inspect/dump sealed containers over USB
+  (host `tools/audio/sealed_read.py` HPKE-opens and decodes them locally).
+- `ownerkey [130-hex]` — show/set RAM-only HPKE recipient public key (lab default
+  matches local host test key; private key never in firmware).
 - `battery [read]`, `led [r g b|off]`, `netstatus`, `recovery`, `reboot`.
 - `recovery` retains the proven path to loader USB serial recovery `2FE3:0110`.
+- Native capture path: nRF PDM DMIC + Opus 1.6.1 fixed-point CELT on-device
+  (24 kbit/s, 60 B/20 ms, 2 s segments, 7,160 B sealed stored per segment);
+  plaintext is RAM-only and never committed as plaintext. Current footprint:
+  500,268 B raw / 60.48% flash, 317,860 B RAM / 70.55%; build artifact
+  `build/moment-fw/moment.signed.bin`; evidence
+  `docs/evidence/firmware-moment-audio-2026-12-18.md`.
 
 ## Build
 
