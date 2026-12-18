@@ -110,6 +110,14 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       design; no plaintext committed.
 - [ ] **External energy/thermal baseline** and VBUS-aware USB policy; remove
       unconditional `usb_enable(NULL)` only after VBUS detection truth.
+- [x] **Shared behavior state-machine core:** tracked `firmware/common/` pure-C
+      FSMs for capture (moment/star/opt-in ambient/fault), storage/seal-before-
+      commit (`plaintext_committed` invariant + sealed candidate), power
+      (charging/low/critical/thermal/standby/auto-save policy) and LED/button UX
+      priority; feature flags default ambient/NAND/OTA/haptic/IMU/macOS-mic off;
+      compact host check passes (default + ambient-enabled). Evidence:
+      `docs/evidence/firmware-state-machines-2026-12-18.md`. Profiles still need
+      hardware wiring; auth/security de-prioritized per owner.
 - [ ] **Clean profile behavior fixes:** slow/fast BLE adv policy, low-power
       connection parameters, `BT_ADDR_LE_STR_LEN` address buffer, telemetry v2
       prefix-compatible, adaptive battery poll, settings/NVS reservation.
@@ -162,14 +170,18 @@ Explicit default capture with visible LED feedback; local companion brain.
 1. **P0 tracked clean firmware foundation — DONE:** `firmware/power-monitor/`
    builds bit-identically to the verified power build via `tools/build-power-fw.sh`
    (`docs/evidence/firmware-foundation-2026-12-18.md`).
-2. Generate the shared tracked **state-machine + feature-profile codebase**
-   under `firmware/` (capture/UX/storage+seal/sync/power state machines, Kconfig
-   feature flags, host unit tests) — host-tested first, hardware integration per
-   P0/P1 gates; never claim unverified hardware behavior.
-3. Write/run the **P0 read-only pin probe** from authoritative board DTS: button
-   `P1.05` and RGB channels first; no guessed IMU/NAND/haptic pin driving.
-4. Then the **NAND scratch gate** design + hardware test plan before promising
+2. **Shared state-machine core — DONE:** `firmware/common/` capture/storage/
+   power/UX FSMs + feature flags, host check green
+   (`docs/evidence/firmware-state-machines-2026-12-18.md`). Next: wire them into
+   a separate clean profile without touching the verified power-monitor image or
+   loader; add read-only pin probe from authoritative board DTS (button `P1.05`
+   and RGB first; no guessed IMU/NAND/haptic pin driving).
+3. Then the **NAND scratch gate** design + hardware test plan before promising
    multi-hour ambient memory.
+4. Owner priorities: **auth/security is not a priority now** (keep only safety
+   invariants + no bricking); tests are optional; use local read-only subagent
+   swarms; periodically prune regenerable build caches while preserving keys,
+   recovery images, logs, dumps and refs.
 
 ## 5. Hard constraints & safety
 

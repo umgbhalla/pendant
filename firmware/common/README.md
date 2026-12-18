@@ -1,0 +1,34 @@
+# Shared firmware state machines
+
+Hardware-agnostic C11 behavior core for clean Pendant profiles. No Zephyr or
+hardware dependencies; profiles wire events/actions to drivers. The verified
+`power-monitor` profile is intentionally not modified by these modules.
+
+```text
+capture_fsm   IDLE ──tap──▶ MOMENT_REC ──hold──▶ IDLE
+              IDLE ──ambient_enable──▶ AMBIENT_ARMED ──hold──▶ PAUSED
+              tap during session = durable STAR request (state unchanged)
+              any ──fault──▶ FAULT (latched; only recover_ok exits)
+
+storage_fsm   IDLE → ACQUIRING → SEALING → COMMITTING → IDLE
+              plaintext dropped before sealed commit; seal/commit failure → FAULT
+              invariant: plaintext_committed is never true
+
+power_fsm     BATTERY_OK / CHARGING / LOW_BATTERY / CRITICAL_BATTERY /
+              THERMAL_FAULT (latched) / STANDBY
+              low SOC requests auto-save; critical/thermal/standby stop capture
+
+ux_fsm        deterministic LED pattern priority:
+              fault/recovery > low battery > storage full > star flash >
+              syncing > capture state > charging > off
+              button gesture: <1.5 s = TAP, >=1.5 s = HOLD
+
+features.h    opt-in profile capability flags; invariant macros for no covert
+              ambient + loader recovery. Auth/security work is intentionally
+              de-prioritized per owner; ambient/NAND/OTA/haptic/macOS-mic off.
+```
+
+Host check: `firmware/tests/run_host_tests.sh` (compiles with `cc`, no device).
+Integration next: profiles include `firmware/common/CMakeLists.txt` source vars
+and map real button/gauge/storage/sync events to these transitions after each
+hardware truth gate; auth/security can stay minimal for now.

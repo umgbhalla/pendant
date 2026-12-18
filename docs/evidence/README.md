@@ -30,6 +30,7 @@ binaries). The live goal tracker is `../../GOAL.md`; complete closeout summary i
 | 20 | `device-power-telemetry-2026-12-18.md` | **DONE (diagnostic)** | clean BLE-only power-monitor firmware: BQ27427 read-only gauge + CPU load + net heartbeat telemetry over BLE; RGB LED + BLE control (`632de012`); USB charging vs battery-only heat/current; controlled off→green→off LED A/B |
 | 21 | `host-quickwins-2026-12-18.md` | **DONE (host tools)** | `pendantctl` USB JSON/TUI/RPC; live USB mic bridge (WAV/UDP/CoreAudio); memo export Ogg/WAV+local transcript; MQTT/HA BLE telemetry bridge via loopback broker; low-power baseline regression gate; `vendor/limitful` converted to fork submodule |
 | 22 | `firmware-foundation-2026-12-18.md` | **DONE (P0.1)** | clean power-monitor source moved to tracked `firmware/power-monitor/` with configurable paths; `tools/build-power-fw.sh` rebuild raw image bit-identical (`64920f1a…b7c6`), `imgtool verify` OK, signed 264,943 B |
+| 23 | `firmware-state-machines-2026-12-18.md` | **DONE (host-only)** | tracked pure-C capture/storage/power/UX FSMs + feature flags in `firmware/common/`; host check passes; read-only swarm review fixes; safe build-cache cleanup 541→417 MiB preserving keys/images/logs |
 
 ## Final app / device reference
 

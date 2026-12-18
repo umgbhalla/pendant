@@ -6,9 +6,15 @@ as the reference/recovery image; new product work grows from clean profiles here
 
 ```text
 firmware/
-├── power-monitor/     # clean BLE-only telemetry + RGB LED profile (current base)
-└── (planned) common/  # shared state machines, storage/seal, sync, UX, feature flags
+├── power-monitor/     # clean BLE-only telemetry + RGB LED profile (verified base)
+├── common/            # hardware-agnostic state machines: capture, storage/seal,
+│                      # power/battery/thermal, LED/button UX, feature flags
+└── tests/             # optional compact host state-machine check (no device)
 ```
+
+Run the host state-machine check (no hardware): `firmware/tests/run_host_tests.sh`.
+The verified `power-monitor` profile is intentionally unchanged until new profile
+wiring is tested; loader geometry/recovery stays untouched.
 
 ## `power-monitor` profile
 
