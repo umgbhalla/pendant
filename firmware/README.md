@@ -7,10 +7,17 @@ as the reference/recovery image; new product work grows from clean profiles here
 ```text
 firmware/
 ├── power-monitor/     # clean BLE-only telemetry + RGB LED profile (verified base)
+├── moment/            # clean wired profile: capture/storage/power/UX FSMs + hwprobe
 ├── common/            # hardware-agnostic state machines: capture, storage/seal,
 │                      # power/battery/thermal, LED/button UX, feature flags
 └── tests/             # optional compact host state-machine check (no device)
 ```
+
+`moment` is the current hardware-verified clean profile (USB `2FE3:0113`, see
+`moment/README.md`). Firmware stays C/Zephyr with static fixed-size FSMs (no
+dynamic allocation); no Rust/FFI transition now because NCS 3.4/Zephyr 3.5 has
+no Rust integration and the FFI/toolchain risk outweighs benefit for this small
+logic core.
 
 Run the host state-machine check (no hardware): `firmware/tests/run_host_tests.sh`.
 The verified `power-monitor` profile is intentionally unchanged until new profile

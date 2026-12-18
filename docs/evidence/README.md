@@ -31,6 +31,7 @@ binaries). The live goal tracker is `../../GOAL.md`; complete closeout summary i
 | 21 | `host-quickwins-2026-12-18.md` | **DONE (host tools)** | `pendantctl` USB JSON/TUI/RPC; live USB mic bridge (WAV/UDP/CoreAudio); memo export Ogg/WAV+local transcript; MQTT/HA BLE telemetry bridge via loopback broker; low-power baseline regression gate; `vendor/limitful` converted to fork submodule |
 | 22 | `firmware-foundation-2026-12-18.md` | **DONE (P0.1)** | clean power-monitor source moved to tracked `firmware/power-monitor/` with configurable paths; `tools/build-power-fw.sh` rebuild raw image bit-identical (`64920f1a…b7c6`), `imgtool verify` OK, signed 264,943 B |
 | 23 | `firmware-state-machines-2026-12-18.md` | **DONE (host-only)** | tracked pure-C capture/storage/power/UX FSMs + feature flags in `firmware/common/`; host check passes; read-only swarm review fixes; safe build-cache cleanup 541→417 MiB preserving keys/images/logs |
+| 24 | `firmware-moment-profile-2026-12-18.md` | **DONE (hardware)** | clean `firmware/moment/` profile wires FSMs + read-only button P1.05/RGB `hwprobe`; 257,536 B raw/257,687 B signed, `imgtool verify` OK; flashed via unchanged loader as USB `2FE3:0113`; shell state/FSM/LED paths verified; C/Zephyr architecture decision recorded |
 
 ## Final app / device reference
 

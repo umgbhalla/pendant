@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * BQ27427 fuel gauge on I2C1 (TWIM1 @ 0x50009000):
+ *   SDA = P1.06, SCL = P1.14 (verified board pin map; 100 kHz standard mode).
+ * Battery: 245 mAh single-cell, design energy 906 mWh (~3700 mV),
+ * terminate 3000 mV, taper rate 54 -> taper current ~45 mA.
+ * The app uses raw read-only register access (no config/seal writes).
+ */
+#include <zephyr/dt-bindings/i2c/i2c.h>
+#include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
+
+&pinctrl {
+	pendant_i2c_default: pendant-i2c-default {
+		group1 {
+			psels = <NRF_PSEL(TWIM_SDA, 1, 6)>,
+				<NRF_PSEL(TWIM_SCL, 1, 14)>;
+			bias-pull-up;
+		};
+	};
+	pendant_i2c_sleep: pendant-i2c-sleep {
+		group1 {
+			psels = <NRF_PSEL(TWIM_SDA, 1, 6)>,
+				<NRF_PSEL(TWIM_SCL, 1, 14)>;
+			low-power-enable;
+		};
+	};
+};
+
+&i2c1 {
+	status = "okay";
+	pinctrl-0 = <&pendant_i2c_default>;
+	pinctrl-1 = <&pendant_i2c_sleep>;
+	pinctrl-names = "default", "sleep";
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+
+	bq27427: bq27427@55 {
+		compatible = "ti,bq274xx";
+		reg = <0x55>;
+		design-voltage = <3700>;
+		design-capacity = <245>;
+		taper-current = <45>;
+		terminate-voltage = <3000>;
+	};
+};

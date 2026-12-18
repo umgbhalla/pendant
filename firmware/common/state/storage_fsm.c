@@ -125,13 +125,18 @@ bool pendant_storage_seal_before_commit_ok(const struct pendant_storage *s)
 	if (s->plaintext_committed) {
 		return false;
 	}
-	if (s->plaintext_present) {
-		return false;
+	switch (s->state) {
+	case PENDANT_STORAGE_ACQUIRING:
+	case PENDANT_STORAGE_SEALING:
+		/* Transient RAM plaintext is allowed until seal completes. */
+		return true;
+	case PENDANT_STORAGE_COMMITTING:
+		return !s->plaintext_present && s->sealed_present;
+	case PENDANT_STORAGE_IDLE:
+	case PENDANT_STORAGE_FAULT:
+	default:
+		return !s->plaintext_present;
 	}
-	if (s->state == PENDANT_STORAGE_COMMITTING && !s->sealed_present) {
-		return false;
-	}
-	return true;
 }
 
 const char *pendant_storage_state_name(enum pendant_storage_state state)

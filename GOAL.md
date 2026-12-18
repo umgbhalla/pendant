@@ -100,9 +100,13 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       264,943 B / 32.01% flash / 38.57% RAM; full app frozen as recovery image.
       Evidence: `docs/evidence/firmware-foundation-2026-12-18.md`. Remaining
       clean-foundation work: shared state-machine/profile modules.
-- [ ] **Pin / hardware truth probe (read-only):** verify button `P1.05`
-      active-low, RGB channels, IMU/ID, NAND identity/scratch, and classify
-      haptic as blocked/unverified until proven; never drive guessed pins.
+- [~] **Pin / hardware truth probe (read-only):** added `hwprobe` in clean
+      `firmware/moment/` profile + flashed hardware-verified: button `P1.05`
+      input+pull-up active-low reads released (`pressed=0`), RGB PWM0 ready and
+      channel readbacks work (`red 255→255,0,0`, `green→0,255,0`, `off→0,0,0`);
+      IMU/NAND/haptic remain explicitly unverified (no guessed pins driven).
+      Physical button press still untested (shell `fsm tap|hold` exercises the
+      same event path). Evidence: `docs/evidence/firmware-moment-profile-2026-12-18.md`.
 - [ ] **NAND scratch gate:** read-only backup/plan, own ring/FTL, ≥8 h sealed
       capacity at 24 kbit/s, power-cut safety, zero lost committed segments.
 - [ ] **Streaming capture + seal-before-commit bench:** continuous PDM→Opus→
@@ -116,8 +120,15 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       (charging/low/critical/thermal/standby/auto-save policy) and LED/button UX
       priority; feature flags default ambient/NAND/OTA/haptic/IMU/macOS-mic off;
       compact host check passes (default + ambient-enabled). Evidence:
-      `docs/evidence/firmware-state-machines-2026-12-18.md`. Profiles still need
-      hardware wiring; auth/security de-prioritized per owner.
+      `docs/evidence/firmware-state-machines-2026-12-18.md`.
+- [x] **Wired clean `moment` profile (hardware-verified):** `firmware/moment/`
+      links common FSMs with real button polling (input-only), BQ27427 read-only
+      power sampling, LED pattern output, shell `state`/`fsm`/`hwprobe`, and
+      `recovery`; built 257,536 B raw / 257,687 B signed (31.13% flash / 38.76%
+      RAM, `imgtool verify` OK digest `f84f6e61…8455`), flashed through unchanged loader in 21.9 s as
+      USB `2FE3:0113` “Pendant Moment”; capture/star/save/storage seal-fail/
+      commit/fault/recover paths and LED readbacks verified over USB shell.
+      Evidence: `docs/evidence/firmware-moment-profile-2026-12-18.md`.
 - [ ] **Clean profile behavior fixes:** slow/fast BLE adv policy, low-power
       connection parameters, `BT_ADDR_LE_STR_LEN` address buffer, telemetry v2
       prefix-compatible, adaptive battery poll, settings/NVS reservation.
@@ -170,18 +181,26 @@ Explicit default capture with visible LED feedback; local companion brain.
 1. **P0 tracked clean firmware foundation — DONE:** `firmware/power-monitor/`
    builds bit-identically to the verified power build via `tools/build-power-fw.sh`
    (`docs/evidence/firmware-foundation-2026-12-18.md`).
-2. **Shared state-machine core — DONE:** `firmware/common/` capture/storage/
-   power/UX FSMs + feature flags, host check green
-   (`docs/evidence/firmware-state-machines-2026-12-18.md`). Next: wire them into
-   a separate clean profile without touching the verified power-monitor image or
-   loader; add read-only pin probe from authoritative board DTS (button `P1.05`
-   and RGB first; no guessed IMU/NAND/haptic pin driving).
-3. Then the **NAND scratch gate** design + hardware test plan before promising
-   multi-hour ambient memory.
+2. **Shared state-machine core + wired `moment` profile — DONE:** host check
+   green; clean profile built/verified/flashed through unchanged loader (USB
+   `2FE3:0113` "Pendant Moment"), `hwprobe` button/RGB and wired FSM shell paths
+   verified, recovery images preserved
+   (`docs/evidence/firmware-state-machines-2026-12-18.md`,
+   `docs/evidence/firmware-moment-profile-2026-12-18.md`).
+3. Next: add streaming audio capture/seal path into the clean moment profile
+   (so a real moment commits sealed audio instead of the current FSM-only
+   begin→abort path), then the **NAND scratch gate** design + hardware test plan
+   before promising multi-hour ambient memory. Keep the verified loader and
+   full-app recovery path intact.
 4. Owner priorities: **auth/security is not a priority now** (keep only safety
    invariants + no bricking); tests are optional; use local read-only subagent
    swarms; periodically prune regenerable build caches while preserving keys,
    recovery images, logs, dumps and refs.
+5. Architecture decision: stay **C/Zephyr** for firmware (NCS 3.4/Zephyr 3.5 has
+   no Rust integration; FFI/toolchain risk not worth it for the small static FSM
+   core). Keep fixed structs/no heap/strict compile checks; Rust/Python okay for
+   host tools, revisit isolated Rust FFI only if toolchain is proven + concrete
+   safety need.
 
 ## 5. Hard constraints & safety
 

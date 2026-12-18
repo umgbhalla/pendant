@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Reserve the last 4 KiB of shared SRAM (0x2007F000..0x2007FFFF) for the
+ * NET1 liveness heartbeat; the OpenAMP HCI IPC vrings use 0x20070000..0x2007EFFF.
+ */
+&sram0_shared {
+	reg = <0x00070000 0x0000f000>;
+};
