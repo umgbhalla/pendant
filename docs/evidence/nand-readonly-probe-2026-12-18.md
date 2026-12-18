@@ -1,7 +1,7 @@
 # Read-only NAND ID probe build + resolved pin map (2026-12-18)
 
-Status: **built and compiled offline; hardware run pending closure of the
-60-minute capture bench** (device shell lock held by bench; no device flash yet).
+Status: **DONE — read-only hardware probe executed 2026-12-18 — no chip
+erase/program or feature-write commands.**
 
 ## Authoritative pin map (COREkunas RePendant driver + hardware docs)
 
@@ -40,7 +40,34 @@ Status: **built and compiled offline; hardware run pending closure of the
   raw 504,556 B / signed 504,706 B, FLASH 60.99% / RAM 317,916 B (70.56%),
   digest `2f9510fe8a37c9a89c93fad59412aee9ab9b1003cb94bea512378d836413013f`;
   preserved `build/moment-fw/moment.signed.bin`.
-- Next: after 60-minute bench finishes, flash this signed moment app through
-  unchanged loader recovery, run `nandprobe` once, record per-CS ID results
-  (expected 02/04 `.. 2C 35`), then plan owner-approved raw backup before any
-  scratch erase/program.
+## Hardware run (2026-12-18, after 60-min bench completion)
+
+- Latest combined signed moment app archived at `build/moment-fw/moment.signed.bin`
+  (raw 504,556 B / signed 504,706 B, digest `2f9510fe…013f`) uploaded through
+  unchanged loader recovery `2FE3:0110` in 42.8 s; device re-enumerated USB
+  `2FE3:0113` “Pendant Moment”. Full app/power-monitor images/keys preserved;
+  loader unchanged `fee2b4dc…d010`.
+
+```text
+$ nandprobe
+NANDPROBE_BEGIN mode=read_only cmd=0x9F only; no erase/program/feature-write/array-read; one-shot
+NANDPROBE cs=0 pin=P1.13 rc=0 id=00 00 00 00 consistent=1 matched_micron_2c35=0
+NANDPROBE cs=1 pin=P1.15 rc=0 id=00 00 2c 35 consistent=1 matched_micron_2c35=1
+NANDPROBE cs=2 pin=P1.11 rc=0 id=00 00 00 00 consistent=1 matched_micron_2c35=0
+NANDPROBE cs=3 pin=P1.12 rc=0 id=00 00 2c 35 consistent=1 matched_micron_2c35=1
+NANDPROBE_DONE rc=0 entered_bus=1 stopped=1 aux_high=1 bus_released=1 one_shot=1
+```
+
+- Result: **CS1 P1.15 (chip 02) and CS3 P1.12 (chip 04) both respond
+  consistently with Micron `2C35`**; CS0 P1.13 / CS2 P1.11 return all-zero
+  (no matching ID), matching stock chip 02/04 good vs 01/03 failed pattern.
+  Teardown clean (`stopped=1 aux_high=1 bus_released=1`), app stayed healthy
+  (`hwprobe` button/RGB ok, state IDLE, `netstatus NET1`).
+- Hardware log: `build/moment-fw/nandprobe-hardware-2026-12-18.log`.
+- **Important caveat:** two responding CS pins prove two addressable ID responses,
+  not yet whether they are two independent 512 MiB dies/chips or aliases; raw
+  read-only backup/unique-content comparison is needed next.
+- Remaining before any scratch write/erase: owner-approved raw read-only backup
+  of CS1 and CS3 with capacity/distinctness check, own raw driver + range guard
+  `[SCRATCH_BASE,+LEN)` only, then single-block test. No NAND erase/program has
+  been issued; loader untouched.

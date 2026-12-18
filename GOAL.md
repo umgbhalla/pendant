@@ -117,33 +117,35 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       480 blocks/120 MiB, 12 h = 720 blocks/180 MiB) —
       `docs/evidence/nand-ring-sim-2026-12-18.md`; integrated into host
       digital-twin simulator. RePendant pin map resolved and one-shot
-      **read-only `nandprobe`** built offline (0x9F ID only; no
-      write/erase/program opcodes) —
-      `docs/evidence/nand-readonly-probe-2026-12-18.md`. Latest combined offline
-      moment build (probe + simulator bug fixes): raw 504,556 B / signed 504,706 B
-      (60.99% flash / 70.56% RAM), digest `2f9510fe…013f`; preserved
-      `build/moment-fw/moment.signed.bin`, **not flashed while 60-min bench runs**.
-      Web/local hardware research persisted in
-      `docs/hardware-research-2026-12-18.md` (NAND part MT29F4G01ABBFD/12 512MiB
-      single-die, 4 CS likely slots/variant; IMU I2C1 0x6a no verified IRQ; P0.25
-      is blue LED not haptic; battery Grepow 373026 245mAh/FCC; no public full
-      emulator). After bench: flash/probe once, raw backup owner-approved before
-      any scratch erase/program.
+      **read-only `nandprobe`** built offline and **executed on hardware**
+      (`docs/evidence/nand-readonly-probe-2026-12-18.md`): CS1 P1.15 and CS3
+      P1.12 both consistently return Micron `00 00 2c 35`; CS0 P1.13 / CS2 P1.11
+      return zeros; teardown `stopped=1 aux_high=1 bus_released=1`, app healthy,
+      no erase/program issued. Latest combined moment build (probe + simulator
+      fixes) raw 504,556 B / signed 504,706 B (60.99% flash / 70.56% RAM), digest
+      `2f9510fe…013f`; flashed via unchanged loader 42.8 s, preserved
+      `build/moment-fw/moment.signed.bin`. Web/local hardware research persisted
+      in `docs/hardware-research-2026-12-18.md`. Next: owner-approved raw
+      read-only backup/unique-content + capacity check of CS1/CS3, then raw
+      driver with range guard, then single-block scratch write test; no scratch
+      erase/program until then.
 - [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
-      now captures real native PDM→Opus CELT (24 kbit/s, 2 s segments) and seals
-      each segment in RAM via HPKE before committing only encrypted containers;
-      hardware-verified 3 consecutive segments, host Open/decode/local transcript
-      OK, `plaintext_committed=0` invariant throughout; build 500,268 B raw
-      (60.48% flash) / 317,860 B RAM (70.55%), loader unchanged, flashed 42.5 s
-      as USB `2FE3:0113`. Evidence:
-      `docs/evidence/firmware-moment-audio-2026-12-18.md`. Native capture kept
-      on-device (PDM DMIC + Opus fixed-point; no extra capture processing).
-      Durable star markers now persist in dedicated 8 KiB `pendant_marks`
-      partition (`0xFE000..0x100000`) with CRC/readback and survive reboot
-      (`docs/evidence/star-markers-and-bench-2026-12-18.md`). 60-min continuous
-      bench running in background with 60 s stars + 300 s state polls (status
-      in that evidence doc; finalize after completion); remaining: owner-key
-      enrollment UX, NAND device gate.
+      captures real native PDM→Opus CELT (24 kbit/s, 2 s segments), seals each
+      segment in RAM via HPKE before committing only encrypted containers;
+      hardware-verified 3 segments with host Open/decode/local transcript and
+      `plaintext_committed=0`. Durable star markers persist in dedicated 8 KiB
+      `pendant_marks` partition (CRC/readback, reboot-verified). **60-min bench
+      completed:** elapsed 3606.1 s, 1463 × 2 s sealed segments (all
+      flash_verify=1, frames=100/packets=101/samples=32000), 59 new stars
+      (total marks 60), `dropped=0`, `fault=0`, `plaintext_committed=0`,
+      latest encrypted ring entries flags=2 len=7160 crc_ok=1, app idle healthy —
+      **pass for durability/fault-freedom, but sequential segments have ~2.465 s
+      cadence (~81% capture duty, ~19% inter-segment gap), not gap-free
+      continuous audio**. Evidence:
+      `docs/evidence/firmware-moment-audio-2026-12-18.md`,
+      `docs/evidence/star-markers-and-bench-2026-12-18.md`. Remaining:
+      gap-free streaming redesign, star markers embedded inside sealed records,
+      owner-key enrollment UX.
 - [ ] **External energy/thermal baseline** and VBUS-aware USB policy; remove
       unconditional `usb_enable(NULL)` only after VBUS detection truth.
 - [x] **Shared behavior state-machine core:** tracked `firmware/common/` pure-C

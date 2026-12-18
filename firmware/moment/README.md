@@ -12,7 +12,9 @@ audio/Wi-Fi/BLE stacks yet and without touching the loader.
 - `nandprobe` — one-shot **read-only** NAND ID probe (SPIM4 P1.08/09/10, aux
   P1.07 high-only, CS {P1.13,P1.15,P1.11,P1.12}; 0x9F READ ID ×3 per CS only;
   no write/erase/program opcodes; one-shot latch; bounded SPIM4 STOP/teardown).
-  Latest offline build includes it; hardware run pending bench completion.
+  Flashed latest combined build; read-only hardware result: CS1 P1.15 + CS3 P1.12
+  match Micron `00 00 2c 35`, CS0/CS2 return zeros; teardown stopped/aux_high/
+  bus_released all 1; no erase/program issued.
 - `state` — capture/storage/power/UX FSM states, stars/sessions, dropped/
   committed counts, plaintext/sealed/plaintext_committed invariants, policy flags.
 - `fsm` — `fsm tap|hold|fault|recover` for capture/UX path; a real capture worker
@@ -32,14 +34,15 @@ audio/Wi-Fi/BLE stacks yet and without touching the loader.
 - Native capture path: nRF PDM DMIC + Opus 1.6.1 fixed-point CELT on-device
   (24 kbit/s, 60 B/20 ms, 2 s segments, 7,160 B sealed stored per segment);
   plaintext is RAM-only and never committed as plaintext. Current footprint:
-  502,128 B raw / 502,279 B signed / 60.70% flash, 317,900 B RAM / 70.56%;
+  504,556 B raw / 504,706 B signed / 60.99% flash, 317,916 B RAM / 70.56%;
   board storage overlay adds 8 KiB `pendant_marks` (nRF70 patch region reduced
   to 0x16000; unused by this profile); artifact `build/moment-fw/moment.signed.bin`;
-  evidence `docs/evidence/firmware-moment-audio-2026-12-18.md` and
-  `docs/evidence/star-markers-and-bench-2026-12-18.md`.
-- Continuous bench harness: `tools/audio/moment_bench.py` (serial drain,
-  periodic `fsm tap` stars, state polling, JSON summary); 60-minute run started
-  2026-12-18 in background log `build/moment-fw/bench-60min-2026-12-18.log`.
+  evidence `docs/evidence/firmware-moment-audio-2026-12-18.md`,
+  `docs/evidence/star-markers-and-bench-2026-12-18.md`,
+  `docs/evidence/nand-readonly-probe-2026-12-18.md`.
+- Continuous bench harness: `tools/audio/moment_bench.py` — 60-min run completed
+  (3606.1 s, 1463 sealed 2 s segments, 0 faults/dropped, 59 new stars/total 60
+  marks; cadence ~2.465 s/segment => ~19% inter-segment gap, not gap-free yet).
 
 ## Build
 
