@@ -555,6 +555,18 @@ executed on the device over serial recovery. See
   C/Zephyr profiles, power fixes, pin corrections (haptic blocked/blue LED
   P0.25; loader button-wake conflict), and hardware unlocks; refreshed visual
   `README.md`.
+- **Host quick wins — DONE (2026-12-18):** `tools/host/pendantctl.py` (USB
+  status/JSON/watch/JSON-RPC tested), `tools/host/mqtt_bridge.py` + loopback
+  `mqtt_test_broker.py` (BLE telemetry → MQTT/HA discovery, 45 publishes
+  verified), `tools/host/power_baseline.py` (PASS on both battery baseline
+  CSVs), `tools/audio/pendant_mic.py` (live USB `micstream` → Opus decode →
+  WAV/UDP/CoreAudio sinks verified), `tools/audio/memo_export.py` (`micsync`
+  reassembly → Ogg/WAV + local `whisper-cli` Markdown verified; low-SNR monitor
+  speaker test transcript imperfect, clean source WAV transcribes exactly).
+  `vendor/limitful` converted from copied snapshot to git submodule of
+  `umgbhalla/limitful` fork. Evidence:
+  `docs/evidence/host-quickwins-2026-12-18.md`; runbook:
+  `tools/host/README.md`, `tools/audio/README.md`.
 
 ## Working files
 
