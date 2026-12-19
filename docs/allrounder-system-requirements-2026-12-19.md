@@ -45,9 +45,22 @@ Status labels used below: `[STOCK]` reconstructed original behavior, `[VERIFIED]
 - No claims for unverified hardware: haptic motor absent/unverified; charger IC/VBUS detection unmapped; IMU interrupt GPIO not found; second microphone/I²S path unverified.
 - No SWD/flashing hardware, no loader modification, no hardware destructive mods.
 
-### 1.4 Tooling note
+### 1.4 App toolchain — resolved: Rune (Anomaly)
 
-Owner mentioned app work should be **"build with anomaly rune"**; the exact framework/repo/toolchain meaning must be confirmed before app implementation. Requirements below are written toolchain-agnostic with a native Swift/SwiftUI baseline.
+Owner's **"build with anomaly rune"** resolves to **Rune** (`github.com/anomalyco/rune`), Anomaly's native GPU-rendered Rust UI framework for macOS, Windows, Linux, iOS, Android and the web. Requirements below target **Rust + Rune**, not a SwiftUI/AppKit baseline:
+
+- Pin a Rune `dev` revision in `Cargo.toml` (the project's no-rewrite dev policy); use `rune-cli` / `rune-kit` / themes and the `examples/hello` pattern; Rune is pre-release.
+- Rune runs natively on iOS via its UIKit shell hosting a `CAMetalLayer`-backed `RuneView` (`ios/RuneView` Swift package, `scripts/ios-app`, `scripts/ios-lib`; iOS 15+). Headless runs can render PNGs, dump the element tree and execute scripted input for agent/visual verification (`--snap`, headless runtime/tests).
+- **Deadbolt** (`anomalyco/deadbolt`, `crates/app`) is the reference architecture for our apps: a **thin Rune UI client + headless Rust daemon** that owns keys, store and sync; platform capabilities (Keychain/Secure Enclave/Touch ID, Bluetooth, network) live in narrow Rust/UniFFI/Swift bridge helpers rather than UI logic. Deadbolt's Swift helper, FFI crate and `deadbolt-ui` split are the model.
+- Follow Rune mobile rules: `Cx::safe_area()`, touch targets ≥44 pt, lifecycle/background pause/resume, no desktop-only APIs on iOS.
+- App requirements in §6 and §7 are therefore Rune-based; platform-specific bridges stay isolated behind interfaces.
+
+### 1.5 Owner-world integration context (researched)
+
+- **Local-first Rust/agent-native stack.** This Mac is `nemesis` (M5, 16 GB); `beam` (M2, 8 GB, `ssh beam`) is the KB/KB-MCP anchor; `hyperion` (M4 Max, 64 GB) is another anchor. **Orbit** (`orbitd`, Tailscale, `orbit` repo) is a design-phase machine mesh, not a runtime dependency yet. Keep all processing local; no cloud services.
+- **KB is evidence-backed, not a scratchpad.** It is source-first with canonical homes, explicit uncertainty and no invented facts; `sources/` pages are for provenance and `inbox/` catches unclear durable pointers. Standing owner rule (`people/umang/kb-workflow.md`): whenever an assistant commits to the KB, also push to the configured upstream and verify the push; commit only requested/explicit paths and do not sweep unrelated work. Existing Beam automation (`xyz.umgbhalla.kb-comms-*`) refreshes normalized sources without editing canonical knowledge.
+- **Deadbolt patterns worth mirroring:** short single-use pairing code + approve from an already-trusted device (BIP-39 five-word code, 5-minute TTL, one failure burns it, join consent recorded); one-time live Send/Receive served by the host daemon with nothing uploaded; explicit device/member records; headless daemon + thin Rune UI; recovery/export ceremony. Borrow the protocol/UX shape, not the password-manager cryptography; our transport stays BLE/Wi-Fi/USB with the smallest viable auth.
+- **Evidence and product culture:** claims need measured evidence; test artifacts/logs stay out of Git; private audio/KB data never leaves owner infrastructure; deterministic state machines, explicit protocols and agent-native headless testing are expected.
 
 ---
 
@@ -254,6 +267,7 @@ Priority rules must be documented (e.g., FAULT > RECORDING > SYNC indicator over
   - Sync/eviction policy with multiple hosts must be explicit: recommended **primary vault** (macOS) owns owner key and ACK/eviction; secondary hosts (iOS) may stream sealed records/control but cannot cause eviction unless designated; alternatively all hosts' ACK ranges are tracked and device evicts only records ACKed by the designated vault/primary. Define in protocol doc before implementation.
   - Shared owner key distribution (if iOS also needs to decrypt): only via explicit secure flow (QR/local encrypted transfer/Keychain); default phone remote may not hold private key yet.
 - **CONN-PAIR-06 Pairing/control security:** session authenticated encryption; nonce/counter; rate limits; pairing lockout; no test/debug services in product; unpair clears slot; factory reset clears all keys/pairings.
+- **CONN-PAIR-07 Trusted-device approval UX (Deadbolt-style short code):** adding a new host/phone/pendant can use a short single-use code (words or numeric, human-readable) shown on the new device/host and approved on an already-trusted device; short TTL (≈5 min), one failed confirmation invalidates/rotates the code, device side still requires button/LED presence; record join consent/added-device event; no unauthenticated joins. Pendant without a screen displays/confirms via LED/button while the trusted app displays the code.
 
 ### 5.3 Sharing protocol — commands, manifests and file sync (BLE + Wi-Fi)
 
@@ -275,6 +289,7 @@ Priority rules must be documented (e.g., FAULT > RECORDING > SYNC indicator over
   - Local network modes to support/port: (a) both on same LAN/router; (b) iPhone Personal Hotspot (device joins hotspot; note iOS does not expose hotspot credentials automatically — onboarding/manual; no cloud); (c) device SoftAP + app joins via `NEHotspotConfiguration` if nRF7002 SoftAP is hardware-verified; (d) BLE fallback. True Wi-Fi Direct/P2P as on Android is not generally available to third-party iOS apps — treat as feasibility gate, not assumed.
 - **PROTO-08 Concurrency:** BLE status/notifications continue during Wi-Fi transfer where possible; if radio coexistence requires pausing BLE notifications, protocol must hand over gracefully; sync state reported consistently in app/firmware.
 - **PROTO-09 Security:** all sync chunks are already sealed end-to-end (owner key); link session additionally authenticates/authorizes; replay/reorder protection; never log keys/Wi-Fi passphrases/plaintext.
+- **PROTO-10 One-time outward share (optional, Deadbolt-style):** confirmed on the host; host daemon serves a selected exported moment/audio/transcript live over a one-time link restricted to local network/Tailscale/loopback with explicit TTL and revocation (nothing uploaded; recipient needs no vault). This is separate from paired-device sync; BLE/local transfer when co-located; raw audio only when the owner explicitly picks it.
 
 ### 5.4 Calibration protocol & hardware self-tests
 
@@ -309,8 +324,9 @@ Priority rules must be documented (e.g., FAULT > RECORDING > SYNC indicator over
 
 ## 6. iOS app requirements (planning level — not full UI design yet)
 
-Baseline: native iOS, CoreBluetooth, SwiftUI; local-only; Keychain/Secure Enclave; no cloud. (Confirm "anomaly rune" toolchain separately.)
+Baseline: **Rust + Rune** shared app UI (Anomaly Rune, pinned dev rev; iOS UIKit host/RuneView; `Cx::safe_area()`, mobile lifecycle); platform bridges for CoreBluetooth, Network.framework/NEHotspotConfiguration, Keychain/Secure Enclave, background modes and notifications; shared Rust core for protocol/state; local-only, no cloud.
 
+- **IOS-STACK-01** Build UI in Rune, not SwiftUI; isolate iOS-platform services (CoreBluetooth, local network/Bonjour, hotspot join, Keychain/Secure Enclave, background tasks) behind narrow Rust FFI/Swift bridge crates as in Deadbolt; use headless Rune snapshots/element-tree tests for UI verification; honor Rune iOS deployment target/build scripts and mobile input/accessibility rules.
 - **IOS-ONBOARD-01** First-run intro: local-only claim, LED legend (recording/ambient/paused/fault), button controls, privacy/no cloud, what data leaves device (only sealed files synced to paired host/vault; KB via Host).
 - **IOS-ONBOARD-02** BLE scan/connect: discover unprovisioned pendants; pairing confirmation via numeric code + device button/LED; permission prompts explained (Bluetooth; local network if Wi-Fi scan/join used; notifications optional); handle denied/limited Bluetooth gracefully.
 - **IOS-ONBOARD-03** Owner setup: generate/store owner keypair on device secure storage (or import/derive via macOS vault later — decide multi-device key flow), backup/export warning; send owner public key; confirm device stores it; set device name; optional calibration wizard; time sync.
@@ -326,8 +342,9 @@ Baseline: native iOS, CoreBluetooth, SwiftUI; local-only; Keychain/Secure Enclav
 
 ## 7. macOS app requirements (planning level)
 
-Baseline: native menu bar + window (SwiftUI/AppKit), CoreBluetooth + USB CDC + Network/Bonjour; Keychain/Secure Enclave; local Whisper/ffmpeg; local vault; KB bridge to Beam. Confirm "anomaly rune" toolchain.
+Baseline: Rust workspace with a **headless core/daemon** owning keys, vault, sync and KB feed, plus a **Rune** desktop app as a thin client (Deadbolt pattern; shared Rune components with iOS where practical); platform bridges for CoreBluetooth, USB, Network/Bonjour, Keychain/Secure Enclave; local Whisper/ffmpeg and local vault; KB bridge to Beam.
 
+- **MAC-STACK-01** Build the UI in Rune (Rust) as a thin client; headless daemon/CLI works without the UI and exposes a local IPC/socket protocol (agent-friendly); platform helpers (Secure Enclave/Keychain/Bluetooth/network) live in isolated bridge crates; use Rune headless `--snap`/element/story tests and `rune-cli` dev loop; app must stay usable without macOS-only assumptions where shared with iOS.
 - **MAC-01** Setup/onboarding: scan USB/BLE, pair/claim owner role, generate owner keypair in Keychain/Secure Enclave, encrypted backup/export/restore ceremony; setup Wi-Fi credentials; connect to KB feed config (SSH host/KB path or kb-mcp API) without storing secrets in logs.
 - **MAC-02** Multi-device registry: manage multiple pendants (status/battery/storage/firmware/calibration/sync cursors), revoke pairings; primary vault designation for eviction ACK; time sync.
 - **MAC-03** Sync/receive: USB serial/bulk first (fastest), BLE control/status, Wi-Fi on-demand; verify sealed records CRCs/sha; resume; ACK after verify; update device cursors; retention/evict policy display; queue offline.
@@ -346,6 +363,7 @@ Baseline: native menu bar + window (SwiftUI/AppKit), CoreBluetooth + USB CDC + N
 - **KB-03** Feed path: macOS host produces feed packet → beam-side feed worker (or explicit sync script) writes source pages + `inbox/` dated pointer for meaningful moments; then `kb-mcp`/agent can search (`kb.find/locate/read`) and, when requested, promote reviewed facts into canonical `people/ projects/ devices/ timeline/` pages with citations and selected-path commit/sync. No automatic canonical edits from unreviewed transcripts.
 - **KB-04** Privacy/guardrails: no cloud STT/LLM; no secrets/keys/audio in Git; no raw private dumps in wrong places; respect KB `AGENTS.md`/`intake.md`; keep capture, review, synthesis distinct; source transcripts labelled automatic/uncertain until human-verified.
 - **KB-05** Recall: KB-MCP search must retrieve pendant transcript pages too; expose query path for user ("what did I say about …"); `comms` can cross-reference contacts; transcript search should work locally on Mac even before KB sync.
+- **KB-06** Commit/push rule (owner workflow, 2026-12-13): whenever any assistant/worker commits to the KB, check the outgoing commit, push to the configured upstream, and verify the push result. Commit only the requested/explicit paths; never sweep unrelated live-acquisition changes.
 
 ---
 
@@ -416,7 +434,7 @@ Baseline: native menu bar + window (SwiftUI/AppKit), CoreBluetooth + USB CDC + N
 
 ## 12. Open questions / decisions required before/while building
 
-1. **"Anomaly rune" app toolchain:** confirm exact framework/repo meaning; SwiftUI native baseline assumed.
+1. **Rune app workstream:** resolved as `anomalyco/rune` (Rust + Rune) for macOS and iOS. Remaining: pin exact Rune `dev` rev, split Rune UI vs headless daemon/core, choose iOS bridge boundaries (CoreBluetooth/local network/NEHotspotConfiguration/Keychain/Secure Enclave/background) and iOS deployment target; add headless `--snap`/element tests. Deadbolt `crates/app`/`ffi`/`enclave` are the structural reference.
 2. **NAND:** owner approval for single-block scratch + private target backup; die role split (CS1 capture / CS3 OTA spares vs combined ring); exact FTL/ring parameters and power-cut test plan.
 3. **Wi-Fi Direct/SoftAP on iOS:** iOS has no general third-party Wi-Fi Direct P2P; confirm acceptable local modes (same LAN, iPhone Personal Hotspot, device SoftAP via `NEHotspotConfiguration`, or BLE-only fallback). Verify nRF7002 SoftAP/AP support and power.
 4. **BLE fallback thresholds/UX:** max size/ETA warning; foreground/screen-on messaging; whether BLE transfers allowed for non-starred long sessions.
