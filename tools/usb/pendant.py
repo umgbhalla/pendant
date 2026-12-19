@@ -35,8 +35,8 @@ LOG = ROOT / 'dumps' / 'unit-state' / 'control-log.jsonl'
 
 # ---------------------------------------------------------------- config schema
 # Field names and current defaults are from 'config list' on fw 1.1.5 (2026-12-17).
-# 'effect' is from the BLE protocol RE (docs/ble-protocol.md) and the shell; see
-# docs/probe-free-control.md for the evidence and confidence of each.
+# 'effect' is from the BLE protocol RE (docs/reference/ble-protocol.md) and the shell; see
+# docs/archive/exploit/probe-free-control.md for the evidence and confidence of each.
 CONFIG = {
     'server_name':      ('str',  'Wi-Fi/cloud upload host (empty = none). Cloud path; leave empty for local-only.'),
     'port_num':         ('str',  'Upload server port.'),

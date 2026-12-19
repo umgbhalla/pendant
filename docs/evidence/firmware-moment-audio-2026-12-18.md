@@ -91,7 +91,7 @@ exists for FSM tests when no audio session is active.
 
 - Internal 5 × 8 KiB ring holds ~8 s of sealed audio after overwrite; NAND scratch
   ring is the next gate for multi-hour/ambient storage (see
-  `docs/nand-scratch-gate-plan-2026-12-18.md`).
+  `docs/design/nand-storage-plan.md`).
 - No star marker persistence into the sealed record yet (star event flashes LED
   and increments counter; durable marker record design pending).
 - Owner-key enrollment UX not implemented (RAM-only lab default/`ownerkey`).

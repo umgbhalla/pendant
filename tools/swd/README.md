@@ -1,6 +1,6 @@
 # Pendant SWD tools
 
-These tools target the desk unit `CEEC651DF709FDA6` with CMSIS-DAP, 1.8 V VTref and 125 kHz SWD. They require a valid read through each AHB access port. See the [flash plan](../../docs/astra-firmware-plan.md) for wiring, signing, and partitions. Keep power stable while either core is halted.
+These tools target the desk unit `CEEC651DF709FDA6` with CMSIS-DAP, 1.8 V VTref and 125 kHz SWD. They require a valid read through each AHB access port. See the [flash plan](../../docs/archive/history/astra-firmware-plan.md) for wiring, signing, and partitions. Keep power stable while either core is halted.
 
 ## Local setup and offline checks
 
@@ -27,7 +27,7 @@ dumps/swd/.venv/bin/python tools/swd/verify.py dumps/swd/SNAPSHOT --against dump
 
 ## Plan and flash
 
-The tool accepts the proposed stock-offset layout (APP header `0x14000`, NVS starts at `0xF7000`) and the [built RePendant layout](../../docs/firmware-build.md) (APP header `0x20000`, NVS starts at `0xF8000`). The four write stages are B0N/provision, signed HCI, MCUboot and signed APP. The HCI check also reads the original HCI HEX from the same build. It verifies the signature, the signed bytes and the provisioned key hash. The APP check verifies the BIN and HEX signatures independently, compares their signed payloads and checks that the loader embeds the matching public key. Sysbuild signs the two files separately, so the signature records can differ.
+The tool accepts the proposed stock-offset layout (APP header `0x14000`, NVS starts at `0xF7000`) and the [built RePendant layout](../../docs/archive/history/firmware-build.md) (APP header `0x20000`, NVS starts at `0xF8000`). The four write stages are B0N/provision, signed HCI, MCUboot and signed APP. The HCI check also reads the original HCI HEX from the same build. It verifies the signature, the signed bytes and the provisioned key hash. The APP check verifies the BIN and HEX signatures independently, compares their signed payloads and checks that the loader embeds the matching public key. Sysbuild signs the two files separately, so the signature records can differ.
 
 ```sh
 dumps/swd/.venv/bin/python tools/swd/flash.py \

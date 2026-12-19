@@ -1,7 +1,7 @@
 :name: pendant-boot-sanity
 :description: Load an nRF5340 app-core MCUboot + app image and prove the CPU
 :description: boots it (vector table SP/PC, reset handler executes, image
-:description: parses). Run BEFORE flashing hardware. See docs/simulation.md.
+:description: parses). Run BEFORE flashing hardware. See docs/reference/simulation.md.
 #
 # Batch run (prints boot evidence to stdout, then exits):
 #   sim/renode --disable-xwt -P -1 sim/pendant-boot-sanity.resc

@@ -22,11 +22,11 @@ USB serial recovery, no probe/SWD/PCB modification.
 1. `mcuboot erase 5` on stock app shell forced no-app serial recovery (stock
    loader intact); macOS Accessory Security "Allow" bound `/dev/cu.usbmodem1101`.
 2. Offline proof:
-   - `docs/zcbor-idle-hijack-exploit.md` (end-to-end Renode stock serial path +
+   - `docs/archive/exploit/zcbor-idle-hijack-exploit.md` (end-to-end Renode stock serial path +
      real `bs_reset`/`PendSV` idle restore),
-   - `docs/adversarial-verify-idle-frame-exploit-2026-12-18.md` (falsified old
+   - `docs/archive/exploit/adversarial-verify-idle-frame-exploit-2026-12-18.md` (falsified old
      idle-initial-frame premise: pre-main `k_sleep` means idle already ran),
-   - `docs/prelock-exploit-payload-plan.md` + `build/exploit-payload/`.
+   - `docs/archive/exploit/prelock-exploit-payload-plan.md` + `build/exploit-payload/`.
 3. Built observable custom app with USB CDC shell; rebuilt signed app (92,915 B,
    CRC32 `0xf3cd94f9`) and regenerated composite staging blob:
    - `build/exploit-payload/composite.bin`: 147,880 B (`0x241a8`), sha256
@@ -66,5 +66,5 @@ PENDANT_OWN_APP alive at 1 ms\r\n
 
 App core (loader + app trust root) is owned persistently. Remaining top-line goal
 items: net-core image/recovery policy, nRF7002 Wi-Fi plumbing, and local audio —
-see `docs/vendor-app-source-recovery.md`, `docs/backup-dump-re-full.md`, and
-`docs/app-priv-paths-audit-2026-12-18.md` for the vendor subsystem map.
+see `docs/reference/vendor-app-source-recovery.md`, `docs/reference/backup-dump-re-full.md`, and
+`docs/archive/exploit/app-priv-paths-audit-2026-12-18.md` for the vendor subsystem map.

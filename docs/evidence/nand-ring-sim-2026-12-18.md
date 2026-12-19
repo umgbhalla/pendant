@@ -68,6 +68,6 @@ Checks performed:
   blocks / 120 MiB, 12 h = 720 blocks / 180 MiB + GC/bad-block spare.
 
 This completes the **host-only ring/FTL + fault-injection harness** portion of
-`docs/nand-scratch-gate-plan-2026-12-18.md` including 60 s record geometry and
+`docs/design/nand-storage-plan.md` including 60 s record geometry and
 capacity accounting. Owner approval is still required before read-only NAND ID
 probe/raw backup/first erase-program, and before physical power-cut drills.

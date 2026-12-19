@@ -1,8 +1,9 @@
 # GOAL — own the Limitless Pendant, build a local-first private memory pendant
 
-Status: **win state 3 achieved (ownership) · P0 gap-free 60-min bench PASS
-(2026-12-19) · device-side storage/provisioning next** · updated 2026-12-19 ·
-owner's device · local-only · no probe/SWD · no cloud agents.
+Status: **win state 3 achieved (ownership) · gap-free 60-min bench PASS ·
+physical button PASS · UX-test and IMU/gradient experiments verified in test
+images (2026-12-19) · device-side storage/persistence/provisioning next** ·
+updated 2026-12-19 · owner's device · local-only · no probe/SWD · no cloud agents.
 
 ## 1. North-star goal
 
@@ -40,7 +41,7 @@ paths.
   minimal provisioning/transfer, then OTA. Keep only minimal host tools for
   decrypt/decode verification, backups, provisioning/transfer helpers.
 
-## 2. Current reality (verified on the owned device, 2026-12-18)
+## 2. Current reality (verified on the owned device, 2026-12-19)
 
 ### Ownership win state 3 — achieved
 
@@ -63,35 +64,43 @@ probe, flashing adapter, glitcher, or PCB/voltage modification.
 | Layout | loader `0x0..0x14000` · app slot `0x14000..0xDE000` · audio `0xDE000..0xE8000` (5 × 8 KiB) · nRF70 patch `0xE8000..0x100000` |
 
 Exact logs, hashes, and command output live in `docs/evidence/` (index:
-`docs/evidence/README.md`); phase-2 closeout: `docs/project-summary-2026-12-18.md`.
+`docs/evidence/README.md`); phase-2 closeout:
+`docs/archive/history/project-summary-2026-12-18.md`.
+
+Recent test-image results (2026-12-19): UX-test firmware verified synthetic and
+physical gesture grammar, LED pattern engine/themes, ambient breathing/pause/
+resume, tap-then-hold dry run and FAULT short-hold recovery (long physical hold
+can trigger reset-pin loader entry; not a product gesture). IMU
+LSM6DSM/LSM6DSL-family at I²C1 `0x6A` brought up: accel/gyro/temp at 104 Hz,
+FIFO continuous mode (104 sets/s, 0 overrun), 30 s recordings (3,104 samples
+each; static and motion runs), orientation→LED gradient and button-triggered
+120 s gradient mode in the test image. Evidence:
+`docs/evidence/ux-imu-test-firmware-2026-12-19.md`; contracts:
+`docs/ux-contract.md`, `docs/hardware-capabilities.md`.
 
 ### Current running device / recovery (state at last update)
 
-- **Device connected on USB and idle after the final 60-minute bench pass
-  (safe to unplug; no active capture/shell/lock).** Last flashed image is the
-  clean **`moment` gap-free-fix build** (signed **511,008 B** / raw
-  **510,856 B**, digest `7ea79dd5…c73ad`, preserved
-  `build/moment-fw/moment.signed.bin`), USB `2FE3:0113` "Pendant Moment",
-  flashed through the unchanged loader (`53,672 B`, sha256
-  `fee2b4dc…d010`) via `recovery` → `2FE3:0110`; loader was not modified.
-- **Physical button test PASS (2026-12-19):** real button press started capture
-  (`MOMENT_REC` session3); taps while recording `held_ms=141/181 gesture=TAP`
-  wrote durable stars `marker_seq=321/322` (`STAR_FLASH`→green, capture
-  uninterrupted); hold `held_ms=1602 gesture=HOLD` saved/stopped
-  (`capture ev=2 act=2 IDLE`, LED off, final partial `seq=5067` 80 frames
-  sealed, `session_err=0 fault=0`); idle hold ignored; final state
-  `capture=IDLE stars=193 committed=1865 fault=0`; evidence
-  `docs/evidence/button-physical-test-2026-12-19.md`.
-- Final 60-min bench PASS (2026-12-19): `1,801` new sealed segments,
-  `180,090` frames = `3,601.8 s` audio over `3,601.913 s` window (99.997 %),
-  `dropped=0`, `fault=0`, `plaintext_committed=0`, `59` new durable stars
-  (total marks `count=64 slots=128`), latest ring `valid=5 max_seq=5038` all
-  `flags=2 crc_ok=1`; final partial `seq=5038` host-opened/decoded to 1.820 s
-  WAV. Final idle state: `capture=IDLE storage=IDLE power=BATTERY_OK ux=OFF
-  stars=191 session=2 dropped=0 committed=1836 fault=0 plaintext=0
-  sealed=0 plaintext_committed=0 audio_busy=0`. Forced marks-wrap stress had
-  separately passed (132 markers, erase/restart at `marker_seq=257`, 35 sealed
-  segments, 0 faults). Evidence:
+- **Last documented flash (2026-12-19):** the combined UX+IMU test image
+  `build/moment-imu-test-fw/moment.signed.bin` (531,259 B signed / 531,108 B
+  raw, digest `544f32a8…f961`) was left idle (`capture=IDLE`, LED off) after
+  experiments. The normal image remains preserved at
+  `build/moment-fw/moment.signed.bin` (signed **511,008 B** / raw **510,856 B**,
+  digest `7ea79dd5…c73ad`) and is the product base; restore via loader recovery
+  (`recovery` shell command → USB `2FE3:0110` → `build/custom-fw/upload_app.py
+  --reset`). Test features (`PENDANT_UX_TEST`/`PENDANT_IMU_TEST`) are
+  compile-gated and must not leak into the normal image; test-image idle single
+  tap starts a 120 s gradient demo, not audio capture.
+- **Normal-image 60-minute bench PASS (2026-12-19):** prior documented clean
+  moment run: `1,801` new sealed segments, `180,090` frames = `3,601.8 s` audio
+  over `3,601.913 s` window (99.997%), `dropped=0`, `fault=0`,
+  `plaintext_committed=0`, `59` new durable stars (marks `count=64 slots=128`),
+  latest ring `valid=5 max_seq=5038` all `flags=2 crc_ok=1`; final partial
+  `seq=5038` host-opened/decoded to 1.820 s WAV. Final idle state:
+  `capture=IDLE storage=IDLE power=BATTERY_OK ux=OFF stars=191 session=2
+  dropped=0 committed=1836 fault=0 plaintext=0 sealed=0
+  plaintext_committed=0 audio_busy=0`. Forced marks-wrap stress had separately
+  passed (132 markers, erase/restart at `marker_seq=257`, 35 sealed segments,
+  0 faults). Evidence:
   `docs/evidence/gapfree-continuous-capture-2026-12-18.md`.
 - Recovery: app shell `recovery` → loader `2FE3:0110` → upload signed app
   `build/moment-fw/moment.signed.bin` (or frozen full-app reference
@@ -115,10 +124,13 @@ Exact logs, hashes, and command output live in `docs/evidence/` (index:
 - Raw-capture/host-processing policy (owner, 2026-12-18): device captures
   native/raw-near sensor data; format conversion, transcription, beamforming,
   and selectable algorithms run on the host.
-- Hardware truth incomplete: button `P1.05` active-low and RGB (`P0.26` red,
-  `P0.27` green, `P0.25` blue) documented/probed indirectly; IMU/NAND/haptic
-  pins not probe-verified; haptic presence unproven; guessed IMU IRQ pins
-  conflict with NAND chip-selects — do not drive guessed pins.
+- Hardware truth (2026-12-19): button `P1.05`, RGB PWM pins, PDM pins and I²C1
+  gauge@`0x55`/IMU@`0x6A` verified; NAND CS1 P1.15/CS3 P1.12 read-only verified
+  (2×512 MiB distinct dies). IMU accel/gyro/temp/FIFO verified in test firmware
+  (static gyro bias ~−2.4 dps Y; no interrupt GPIO found; ±2 g/±250 dps clips
+  on vigorous shake). Exact IMU variant, second mic/I²S path, haptic motor/
+  speaker, battery-backed RTC and VBUS/charger IC pins remain unverified —
+  never drive guessed pins.
 - Button wake from true System-OFF is blocked by loader entrance behavior
   (`BOOT_SERIAL_ENTRANCE_GPIO=y`, held button at boot enters loader recovery).
 - Full-app thermal attribution not causally isolated (Wi-Fi auto-start,
@@ -148,8 +160,9 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       `hwprobe` in clean `firmware/moment/` profile + flashed hardware-verified:
       button `P1.05` input+pull-up active-low reads released (`pressed=0`), RGB
       PWM0 ready and channel readbacks work (`red 255→255,0,0`,
-      `green→0,255,0`, `off→0,0,0`); IMU/NAND/haptic remain explicitly
-      unverified (no guessed pins driven). **Physical button interaction PASS
+      `green→0,255,0`, `off→0,0,0`); NAND read-only and IMU bring-up were added
+      in follow-up test work; haptic remains unverified (no guessed pins
+      driven). **Physical button interaction PASS
       (2026-12-19):** tap start capture (MOMENT_REC session3), quick taps while
       recording `held_ms=141/181 gesture=TAP` wrote durable stars
       (`marker_seq=321/322`, `STAR_FLASH`→green, capture uninterrupted), hold
@@ -159,7 +172,7 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       `docs/evidence/firmware-moment-profile-2026-12-18.md`,
       `docs/evidence/button-physical-test-2026-12-19.md`.
 - [~] **NAND scratch gate:** design + hardware test plan written
-      (`docs/nand-scratch-gate-plan-2026-12-18.md`); host-side seal-only
+      (`docs/design/nand-storage-plan.md`); host-side seal-only
       log-structured ring/FTL implemented in `firmware/common/storage/nand_ring.{h,c}`
       and simulated-NAND power-cut fault-injection harness passes (4 KiB × 64
       pages × 8 blocks; all erase/page/header/commit boundaries, torn commit,
@@ -179,7 +192,7 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       `d397f617bd50924dcde3b5ab411882db5d5537209051b968e95a257c4f6e60cb`,
       flashed via unchanged loader 43.0 s, preserved
       `build/moment-fw/moment.signed.bin`. Web/local hardware research persisted
-      in `docs/hardware-research-2026-12-18.md`. **Read-only raw page backup/verifier
+      in `docs/archive/history/hardware-research-2026-12-18.md`. **Read-only raw page backup/verifier
       done:** `nandread <cs> <row> [dump]` + host `tools/usb/nand_read_backup.py`
       double-read/verified selected rows `0,63,64,65536,131071` on CS1/CS3
       (4352 B raw, status=0x00 ecc=0 config=0x10 clean=1, CRC+sha256 manifest,
@@ -209,7 +222,7 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       verify` OK — no device erase/program/load/write issued.
       Gap-free capture implementation + results:
       `docs/evidence/gapfree-continuous-capture-2026-12-18.md` and
-      `docs/moment-gapfree-capture-redesign-2026-12-18.md`.
+      `docs/design/gapfree-capture.md`.
 - [~] **Streaming capture + seal-before-commit bench:** clean `moment` profile
       captures real native PDM→Opus CELT (24 kbit/s, 2 s segments), seals each
       segment in RAM via HPKE before committing only encrypted containers;
@@ -271,29 +284,47 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
 - [ ] **Clean profile behavior fixes:** slow/fast BLE adv policy, low-power
       connection parameters, `BT_ADDR_LE_STR_LEN` address buffer, telemetry v2
       prefix-compatible, adaptive battery poll, settings/NVS reservation.
+- [x] **UX-test + IMU bring-up (test images only, 2026-12-19):** `PENDANT_UX_TEST`
+      gesture grammar/pattern engine/ambient/fault recovery and `PENDANT_IMU_TEST`
+      LSM6DSM FIFO 104 Hz / 30 s recordings / orientation→LED gradient / button
+      gradient demo verified; details `docs/ux-contract.md`,
+      `docs/hardware-capabilities.md`,
+      `docs/evidence/ux-imu-test-firmware-2026-12-19.md`. Test images are
+      separate from the normal product image.
 - [ ] **Exit gates:** pins verified on unit; NAND power-cut safe with zero loss;
       ≥60 min capture 0 overruns; clean profile ≥20% flash/RAM headroom;
       meter baseline recorded.
 
 ### P1 — Private Moment Loop (MVP)
 
-Explicit default capture with visible LED feedback; local companion brain.
+Explicit default capture with visible LED feedback and durable local storage;
+device-first, KB feed as the memory outlet.
 
-- Tap starts a Moment; tap again marks a **durable STAR** (marker record with
-  session, timestamp, nearest 20 ms frame, seq, CRC; survives reboot; never
-  pauses/truncates capture); hold saves/stops; ambient opt-in mode has slow
-  visible state and one-hold pause.
-- Seal before commit; per-session owner key wrapped to owner if needed; durable
-  star markers; host time anchor; fault journal; visible storage/mic/battery
-  faults (no optimistic “recording”).
-- Minimal local provisioning/sync: USB setup + authenticated BLE control,
-  optional local Wi-Fi bulk transfer/fallback. **Limitful integration and
-  companion `pendantd` vault/STT/search/UI are de-prioritized (owner,
-  2026-12-19)** — revisit only after device capture/storage/power/transfer
-  fundamentals are solid.
-- **Exit gates:** 7-day pilot: 0 lost committed segments; 100% sync/decrypt/
-  offline restore; 0 plaintext committed; 0 default egress; tap ack p95 ≤150 ms;
-  top-3 recall ≥90%.
+- Tap starts a Moment; tap while recording marks a **durable STAR** (marker
+  with session, timestamp, nearest frame, seq, CRC; survives reboot; never
+  pauses/truncates capture); hold saves/stops; ambient opt-in mode has visible
+  state and one-hold pause. Normal-image grammar is frozen in
+  `docs/ux-contract.md`; test-only gestures stay compile-gated out.
+- Seal before commit; durable star markers (embed in sealed records next);
+  persistent owner key/settings; host time anchor; fault journal/diagnostics;
+  visible storage/mic/battery faults (no optimistic “recording”).
+- NAND ring integration + ACK-based eviction (`docs/design/nand-storage-plan.md`);
+  minimal persistent identity/settings/time in fixed minimal crypto/settings
+  surface.
+- Minimal local provisioning/transfer: USB first, authenticated BLE control +
+  local Wi-Fi bulk transfer fallback, mirroring verified component builds.
+  **Limitful integration and companion `pendantd` vault/UI/search/recall remain
+  de-prioritized (owner, 2026-12-19)**; host work is limited to verification,
+  backups, provisioning/transfer helpers and the thin KB feed in
+  `docs/host-vault.md` / `docs/kb-integration.md`.
+- KB feed M1: one memo → local transcript → `sources/pendant/` source page on
+  Beam → `kb-mcp` search. No cloud STT; raw audio stays outside Git; automatic
+  writes limited to source pages + inbox pointers; canonical KB edits reviewed.
+- **Exit gates (device-first):** 7-day pilot: 0 lost committed segments; 0
+  plaintext committed; 0 default egress; tap ack p95 ≤150 ms; storage ring
+  power-cut safe; sync/decrypt/restore 100% for device→host; KB source page
+  retrievable via kb-mcp. (Recall metrics are a later host/KB goal, not a gate
+  on this firmware priority.)
 
 ### P2 — Ambient daily driver
 
@@ -329,13 +360,14 @@ Explicit default capture with visible LED feedback; local companion brain.
    verified, recovery images preserved
    (`docs/evidence/firmware-state-machines-2026-12-18.md`,
    `docs/evidence/firmware-moment-profile-2026-12-18.md`).
-3. Device-side next: gap-free continuous capture + seal/commit gate is now
+3. Device-side next: gap-free continuous capture + seal/commit gate is
    **hardware PASS** (final 60-min 2026-12-19: 1,801 segments / 3601.8 s audio /
-   0 faults/drops/plaintext). Next = private target-block NAND backup then
-   owner-approved **NAND scratch gate** + ring integration, minimal persistent
-   settings/owner key + embedded star markers, power/IMU/sound-presence truth,
-   then minimal provisioning/BLE→Wi-Fi transfer. Keep verified loader and
-   full-app recovery path intact.
+   0 faults/drops/plaintext) and UX-test/IMU experiments are verified
+   (`docs/evidence/ux-imu-test-firmware-2026-12-19.md`). Next = private
+   target-block NAND backup then owner-approved **NAND scratch gate** + ring
+   integration, persistent settings/owner key/time + embedded star markers,
+   power/IMU/sound-presence truth, then minimal provisioning/BLE→Wi-Fi
+   transfer. Keep verified loader and full-app recovery path intact.
 4. Owner priorities (2026-12-19): **Limitful integration and host `pendantd`
    companion vault/UI/index/STT/search/recall are NOT priority** — prioritize
    device firmware, capture/storage/power/provisioning/OTA. **Auth/security is
@@ -348,6 +380,14 @@ Explicit default capture with visible LED feedback; local companion brain.
    core). Keep fixed structs/no heap/strict compile checks; Rust/Python okay for
    host tools, revisit isolated Rust FFI only if toolchain is proven + concrete
    safety need.
+6. KB integration (owner direction, 2026-12-19): found Beam KB at
+   `/Users/beam/hub/kb` and `kb-mcp` at `/Users/beam/hub/kb-mcp`
+   (`https://kb.umgbhalla.xyz/mcp`, `KB_ENABLE_WRITES=1`, launchd + cloudflared,
+   comms refresh jobs). Active contracts:
+   `docs/kb-integration.md` (data flow, `sources/pendant/` schema, guardrails),
+   `docs/host-vault.md` (thin local Mac pipeline); detailed requirements:
+   `docs/allrounder-system-requirements-2026-12-19.md`. First slice M1: one
+   sealed memo → local transcript → Beam source page → verified kb-mcp search.
 
 ## 5. Hard constraints & safety
 
@@ -370,26 +410,34 @@ Explicit default capture with visible LED feedback; local companion brain.
 
 ## 6. Working files & where truth lives
 
-- This tracker: `GOAL.md`; session context: `CLAUDE.md`; overview: `README.md`.
-- Product/architecture/OTA/apps/intent: `docs/architecture-and-roadmap-2026-12-18.md`,
-  `docs/swarm-synthesis-2026-12-18.md` (merged 6-agent product/UX/host/OTA/
-  power/idea synthesis), `docs/project-summary-2026-12-18.md` (phase-2 closeout).
-- Evidence index: `docs/evidence/README.md`; latest:
-  `docs/evidence/host-quickwins-2026-12-18.md`,
-  `docs/evidence/device-power-telemetry-2026-12-18.md`,
-  `docs/evidence/device-wifi-sta-udp-2026-12-18.md`,
-  `docs/evidence/device-ble-proto-audio-2026-12-18.md`,
-  `docs/evidence/device-audio-*`, `docs/evidence/device-*-2026-12-18.md`.
+- This tracker: `GOAL.md`; agent brief: `CLAUDE.md`; overview: `README.md`;
+  canonical docs map: `docs/README.md`.
+- Active architecture/UX/hardware/host/KB contracts:
+  `docs/architecture.md`, `docs/ux-contract.md`, `docs/hardware-capabilities.md`,
+  `docs/host-vault.md`, `docs/kb-integration.md`;
+  requirements backlog: `docs/allrounder-system-requirements-2026-12-19.md`;
+  active design notes: `docs/design/gapfree-capture.md`,
+  `docs/design/nand-storage-plan.md`.
+- Evidence index: `docs/evidence/README.md` (latest:
+  `docs/evidence/ux-imu-test-firmware-2026-12-19.md`,
+  `docs/evidence/button-physical-test-2026-12-19.md`,
+  `docs/evidence/gapfree-continuous-capture-2026-12-18.md`,
+  `docs/evidence/nand-*`, `docs/evidence/device-*`).
+- Stock RE reference: `docs/reference/README.md` (`ble-protocol.md`,
+  `config-fields.md`, `firmware-re*.md`, `shell-dump-2026-12-17.txt`, ...).
+- Historical/superseded material (do not execute): `docs/archive/README.md`
+  (`archive/exploit/`, `archive/history/`, `archive/tasks/`).
 - Build/flash/test/recovery runbook: `REPRODUCE.md`; host tool docs:
   `tools/host/README.md`, `tools/audio/README.md`.
-- Local builds/sources/keys: `build/power-fw/src` (clean base to move into
-  tracked `firmware/`), `build/custom-fw/src`, `build/custom-ble-net`,
-  keys `build/custom-fw/keys/`; full app image
+- Local builds/sources/keys: `firmware/` (tracked source), `build/` (gitignored
+  outputs: `build/moment-fw`, `build/moment-ux-test-fw`,
+  `build/moment-imu-test-fw`, `build/custom-fw`, `build/power-fw`,
+  `build/custom-ble-net`, keys `build/custom-fw/keys/`); full app image
   `build/custom-fw/build/src/zephyr/zephyr.signed.bin`; power image
   `build/power-fw/build/src/zephyr/zephyr.signed.bin`.
-- Client: `vendor/limitful` git submodule of
-  `https://github.com/umgbhalla/limitful` (fork of `andreibondarev/limitful`,
-  MIT), editable-installed in `.venv`; runbook `client-runbook.md`.
-- Historical RE audits/dead ends remain in `docs/` (zcbor/pre-lock, loader,
-  B0N, NAND/FTL, auth, BLE, etc.) and are summarized in
-  `docs/project-summary-2026-12-18.md`; do not re-test ruled-out paths.
+- Paused/deprioritized client: `vendor/limitful` submodule and
+  `docs/archive/history/client-runbook.md`; do not prioritize UI/search/recall.
+- Historical RE audits/dead ends are in `docs/archive/` (exploit/pre-lock,
+  loader, B0N, NAND/FTL, auth, BLE) and summarized in
+  `docs/archive/history/project-summary-2026-12-18.md`; do not re-test ruled-out
+  paths.

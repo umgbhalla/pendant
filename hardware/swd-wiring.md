@@ -32,4 +32,4 @@ pendant pad     probe (1.8 V target)
 2. Renode sim-check of our image (sim/).
 3. Flash own-key MCUboot + app, net-core first per RePendant order (APPROTECT open → read-and-preserve, no recover/erase).
 4. Verify readback, confirm USB app + MCUboot recovery enumerate, then remove SWD.
-5. Recovery path: docs/flashing-runbook.md.
+5. Recovery path: docs/archive/history/flashing-runbook.md.

@@ -1,42 +1,90 @@
-# pendant — Limitless Pendant reverse engineering + own firmware
+# pendant — agent operating brief
 
-Owner's device. Goal: understand the stock firmware end to end, then run our own firmware (local-only, no cloud).
+Owner's own Limitless Pendant (nRF5340 + nRF7002). Goal: understand the stock
+firmware, run owner-controlled local-first firmware, then feed private captures
+into the owner's local memory/KB system. This file holds the working rules and
+current context; status/plans live in [GOAL.md](GOAL.md) and the doc map starts
+at [docs/README.md](docs/README.md).
 
-## Current owned state (2026-12-18) — supersedes stock-only notes below for the running device
-- **All win states achieved:** our loader/trust root, signed app, B0N-signed net-core HCI controller, local audio pipeline, BLE GATT + stock audio protobufs, nRF7002 full system/STA + WPA2 association + DHCPv4 + UDP echo all hardware-verified. `GOAL.md` was rebuilt (2026-12-18) as the current source of truth: ownership history in `docs/project-summary-2026-12-18.md`, evidence in `docs/evidence/README.md`, product plan P0–P3 in `GOAL.md`.
-- **Device connected on USB and idle after final 60-minute bench PASS + physical button test PASS (safe to unplug; no active capture/shell/bench).** Last flashed image is the clean **`firmware/moment/` gap-free-fix build**: USB `2FE3:0113` "Pendant Moment", signed **511,008 B** / raw **510,856 B** (61.76% flash / 88.11% RAM, `imgtool verify` OK digest `7ea79dd5f0c27f3fb99902bd2d4fab70aa68a21008c1bf5d947e5a2d889c73ad`, preserved `build/moment-fw/moment.signed.bin`), flashed through unchanged loader in 43.4 s. Shell commands include `hwprobe`, `nandprobe` (one-shot read-only ID + unique-ID), `nandread <cs> <row> [dump]`, `state`, `fsm`, `sealed list|read <seq>`, `ownerkey [hex]`, `marks list`, `battery [read]`, `led [r g b|off]`, `recovery`, `reboot`. **Gap-free capture implemented:** continuous PDM/Opus session + async double-buffer HPKE seal/commit, 200 ms PDM DMA blocks (7 slab blocks + staged copy-out/release before encode), OPNDOP1 v1 preserved (complexity 1 accepted by host reader), immediate PDM stop + drain. Short benches on pre-fix 200 ms build passed (30 s = 1590 frames/31.8 s audio/16 sealed; 120 s = 6090 frames/121.8 s audio/61 sealed, 0 faults/drops, 2.0 s cadence). **First 60-min attempt** on 5-slab build ran cleanly 3122.6 s / 1561 sealed records with 0 drops/plaintext then FAULTed `dmic_read err=-11` immediately after a marks-journal wrap erase near a segment boundary (slab-exhaustion edge during rare preemption). **Fixed build** forced marks-wrap stress during capture PASS: 132 markers, wrap erase/restart at `marker_seq=257`, 35 sealed segments, 0 fault/drops, marks/sealed `crc_ok=1`. **Final 60-min re-bench PASS (2026-12-19):** `1,801` sealed segments, `180,090` frames = `3,601.8 s` audio over `3,601.913 s` (99.997 %), `dropped=0`, `fault=0`, `plaintext_committed=0`, 59 new stars (marks count64), final ring `max_seq=5038` all `flags=2 crc_ok=1`, partial `seq=5038` host-opened/decoded 1.820 s WAV; final state `capture=IDLE storage=IDLE power=BATTERY_OK ux=OFF stars=191 session=2 dropped=0 committed=1836 fault=0 plaintext_committed=0 audio_busy=0`. Evidence `docs/evidence/gapfree-continuous-capture-2026-12-18.md`. **Physical button test PASS (2026-12-19):** first physical press started capture (MOMENT_REC session3); quick taps while recording `held_ms=141/181 gesture=TAP` wrote durable stars `marker_seq=321/322` (`STAR_FLASH`→green, capture uninterrupted); hold `held_ms=1602 gesture=HOLD` saved/stopped (`capture ev=2 act=2 IDLE`, LED off, final partial `seq=5067` 80 frames sealed, `session_err=0 fault=0`); second idle hold ignored; final state `capture=IDLE stars=193 committed=1865 fault=0`. Evidence `docs/evidence/button-physical-test-2026-12-19.md`. **Read-only NAND verified:** CS1 P1.15 + CS3 P1.12 are distinct 512 MiB Micron 2C35 dies; selected raw page backup twice-read/host-CRC+sha verified via `nand_read_backup.py` into private `dumps/nand-readonly/` (CS1 non-blank, CS3 sampled rows blank; status=0x00 ecc=0 config=0x10 clean=1). Full Pendant Own App remains at `build/custom-fw/build/src/zephyr/zephyr.signed.bin` (USB `2FE3:0111`, BLE `...:56`, 824,588 B signed) and power-monitor at `build/power-fw/build/src/zephyr/zephyr.signed.bin` (USB `2FE3:0112`, BLE `...:58`, 264,943 B signed), both restorable via loader recovery `2FE3:0110` (`recovery` command, then `upload_app.py`). Loader unchanged `53,672 B` sha256 `fee2b4dc…d010`.
-- Current app shell commands are custom (`recovery`, `netstatus`, `netupdate`, `blestatus`, `bleadv`, `blesend`, `wlanpatch`, `wlanscan`, `wlansta`, `wlanstatus`, `wlanudp`, `micaudio`, `micaudio_opus`, `micsegment`, `micstream`, `micsync`, `kernel reboot cold`); power shell adds `battery [read]`, `telemetry`, `led [r g b|off]`, `reboot`. Generic `device`/`date`/`devmem`/thread shell commands were disabled to fit BLE. The stock shell/baseline notes below are historical RE context, not the live app.
-- **Host quick wins done:** `tools/host/{pendantctl,mqtt_bridge,mqtt_test_broker,power_baseline}.py`, `tools/audio/{pendant_mic,memo_export}.py`; evidence `docs/evidence/host-quickwins-2026-12-18.md`. `vendor/limitful` is now a git submodule of `umgbhalla/limitful` fork (not copied files). True macOS virtual-mic HAL/BlackHole work is paused by owner; USB bridge outputs WAV/UDP/FIFO/CoreAudio only.
-- **Priority change (owner, 2026-12-19): Limitful integration and host companion `pendantd` vault/UI/index/STT/search/recall are NOT priority.** Host tools remain minimal (decrypt/decode verification, private backups, provisioning/transfer helpers). Focus device firmware: capture/storage/NAND, power/sensor behavior, minimal provisioning/transfer, OTA later.
-- **Next goal (device-side per `GOAL.md`):** (1) bounded single-block NAND scratch command compile-gated in `firmware/moment/src/nand_scratch.{h,c}` + host `nand_scratch_run.py` backup-manifest gate; offline scratch-enabled build with block 0/CS3 compiles (signed 517,083 B, RAM 414,452 B/91.99%) but **not flashed/executed — no device erase/program/load/write issued**. Next NAND step: privately back up target block (`nand_read_backup.py --block <N> --cs <CS>`), then ask explicit owner approval before flashing scratch build and running single-block erase→FF→program→readback→erase test (plus final erase restore); then NAND ring integration for multi-hour storage. (2) star markers embedded inside sealed records; persistent owner-key/settings/time anchor with fixed minimal crypto (no excess encryption control surface); (3) verify IMU/motion and sound-floor/VAD presence + iterative low-power sleep with real battery/thermal measurements (none hardware-tested yet); (4) minimal USB/BLE provisioning + BLE-pair→local Wi-Fi bulk transfer; (5) NAND-staged signed OTA with loader recovery fallback (no internal dual-slot shrink). Full 2×512 MiB dump needs higher SPIM4 clock + binary USB CDC bulk. Host simulator/NAND ring/bounded tests pass; research in `docs/hardware-research-2026-12-18.md`; firmware stays C/Zephyr/native PDM+Opus fixed-point. Full app/power images restorable via recovery; loader unchanged.
-- Local source/build/key trees are gitignored under `build/custom-fw`, `build/custom-ble-net`, and `build/power-fw`; keys stay local. Final app is ~99.66% flash / ~99.55% RAM, so new features/variants need trimming or layout changes. No active subagent or hardware operation remains; all child research sessions are idle/finished.
+## Working rules & stance
 
-## Stance (owner + Claude agree)
-- **Raw-capture / host-processing policy (owner, 2026-12-18):** the device is a durable native/raw-near sensor & capture logger; defer format conversion, transcription, beamforming/array processing, and other selectable algorithms/mechanisms to the host (Mac/iPhone/companion). Where hardware features/algorithms are toggleable or motion/session data exists, capture raw observable/session presence on-device and derive/process on the host rather than baking heavy or lossy transforms into firmware.
-- Owner bought it; reversing, dumping, re-keying and reflashing it is legitimate (right to repair, interoperability).
-- Vendor is winding down (Meta bought Limitless Dec 2025; sales ended, support only through 2026). Without RE the device is e-waste.
-- It is a body-worn mic: knowing exactly what firmware does with audio is the point. Replacement firmware stays local-first.
-- Lines: never publish Limitless binaries/dumps from this repo (keep repo private; `dumps/`, `refs/` gitignored). Don't touch vendor servers beyond the owner's own account. Recording others = local consent law.
+- **Owner's device; right to repair.** Reverse engineering, re-keying and
+  reflashing are legitimate. Never publish vendor binaries/dumps/keys; `refs/`,
+  `dumps/`, `build/` are gitignored. Keep repo private.
+- **Local only.** No cloud/remote agents or services for this project; all RE,
+  builds, tests, dumps and the KB (`ssh beam`) stay in owner-controlled local
+  infrastructure. Raw private KB/vendor data must not be sent to external
+  services.
+- **No SWD/probe/hardware mods.** Own loader + signed images + USB recovery
+  (`2FE3:0110`, loader unchanged 53,672 B sha256 `fee2b4dc…d010`) are the path.
+  Never touch the loader without a verified reason and recovery plan.
+- **Raw-capture / host-processing policy (owner, 2026-12-18).** Device is a
+  durable raw-near sensor/capture logger (PDM→Opus sealed audio, stars, optional
+  IMU context); conversion, transcription, beamforming/array processing and
+  algorithms run on the host. No heavy DSP/LLM on-device.
+- **Visible recording truth.** LED must indicate any mic capture state
+  (recording/ambient/paused/fault); no covert mode. See
+  [docs/ux-contract.md](docs/ux-contract.md).
+- **Priority (owner, 2026-12-19):** focus device firmware — capture/storage/NAND,
+  power/sensor behavior, minimal provisioning/transfer, OTA later. **Limitful
+  integration and host companion `pendantd` vault/UI/index/STT/search/recall are
+  de-prioritized**; keep host tools minimal (verification, backups, provisioning
+  and KB feed helpers).
+- **Safety:** one device client at a time (`PendantShell` lock); only the main
+  session touches hardware. Destructive device/NAND/flash/settings operations
+  require explicit owner approval and backup first (owner's own-data tools only;
+  stock shell destructive list is historical — see
+  [docs/reference/README.md](docs/reference/README.md)). Subagents for research
+  use `opencode-go/deepseek-v4.1-flash` and never touch hardware.
+- **Docs source of truth:** status/roadmap only in [GOAL.md](GOAL.md); contracts
+  in `docs/` active docs; evidence dated in `docs/evidence/`; stock RE in
+  `docs/reference/`; superseded material in `docs/archive/`. Commit explicit
+  paths only.
 
-## Device (desk unit, read 2026-12-17)
-- nRF5340 (app + net core), Zephyr 3.5.99 / nRF Connect SDK 3758bcbfa5cd, MCUboot.
-- Stock fw 1.1.5 (0e21a768aec0), app image 522924 B, primary slot area 5, secondary area 3 (header read -5).
-- Device ID / USB serial CEEC651DF709FDA6. USB 2fe3:0110 "ZEPHYR Pendant", CDC-ACM shell at /dev/cu.usbmodem101 (115200, `uart:~$`).
-- Peripherals: SPI NAND x4 (chips 01+03 Err -3 at boot, 02+04 good), bq27427 @0x55, lsm6dsm @0x6a, opus codec, LIMITLESS_1.4.0 beamformer, BLE HCI 5.4, mcumgr SMP thread present.
-- Full shell help: docs/shell-dump-2026-12-17.txt.
+## Current state (2026-12-19)
 
-## Shell safety
-Safe (read-only): help, -h, kernel *, device list, dev ver, dev get_bt_name, mcuboot (no args), mcuboot_info stored_images_info, battery info, config list/get, settings list/read, storage status/state, time *, imu read, flash status, ftl status/get_size, date get, devmem <addr> (read).
-DESTRUCTIVE — never without explicit owner go: flash erase*, ftl clear/write*/erase*, storage clear/erase/full, mcuboot erase/request_upgrade, mcuboot_info erase_*, crypto gen_keys, config reset, settings write/delete, dev unpair/shipping_mode/reset, devmem writes.
-Dump before you change anything.
+- **Owned:** own loader + signed app; frozen recovery images preserved:
+  full app `build/custom-fw/build/src/zephyr/zephyr.signed.bin` (824,588 B,
+  USB `2FE3:0111`) and power monitor
+  `build/power-fw/build/src/zephyr/zephyr.signed.bin` (264,943 B, `2FE3:0112`).
+- **Current normal firmware:** clean gap-free `moment` image
+  `build/moment-fw/moment.signed.bin` (511,008 B signed, digest
+  `7ea79dd5…c73ad`), USB `2FE3:0113`. Final 60-min bench PASS: 1,801 sealed
+  segments, 3,601.8 s audio over 3,601.913 s, 0 faults/drops/plaintext,
+  59 new stars; physical button PASS (tap start, tap star, hold save/stop).
+  Evidence index: [docs/evidence/README.md](docs/evidence/README.md).
+- **Test images (compile-gated, separate):**
+  `build/moment-ux-test-fw/moment.signed.bin` (UX-test gestures/LED/ambient)
+  and `build/moment-imu-test-fw/moment.signed.bin` (UX+IMU: LSM6DSM @0x6A,
+  104 Hz FIFO recordings, orientation→LED gradient, button single-tap starts
+  120 s gradient mode in test image only). Last documented hardware flash is
+  the combined test image, left idle with LED off; restore the normal image via
+  loader recovery (`REPRODUCE.md`). Details:
+  [docs/evidence/ux-imu-test-firmware-2026-12-19.md](docs/evidence/ux-imu-test-firmware-2026-12-19.md).
+- **Next device work:** private target-block NAND backup then explicit owner
+  approval for single-block scratch test; NAND ring integration; persist
+  owner-key/settings/time; embed star markers in sealed records; power/IMU/
+  sound-floor truth and low-power; minimal USB/BLE provisioning + local Wi-Fi
+  transfer; NAND-staged signed OTA with loader fallback.
+- **KB integration:** Beam KB at `/Users/beam/hub/kb` (`ssh beam`) with
+  `~/hub/kb-mcp` MCP service (`kb.umgbhalla.xyz/mcp`, `KB_ENABLE_WRITES=1`);
+  plan/source schema in [docs/kb-integration.md](docs/kb-integration.md),
+  thin host pipeline in [docs/host-vault.md](docs/host-vault.md).
+- **Paused/deprioritized:** Limitful client (`docs/archive/history/client-runbook.md`),
+  true macOS virtual-mic HAL/BlackHole, on-device STT. `vendor/limitful` is our
+  fork submodule installed in `.venv` but not priority.
 
-## Local client (works now, no firmware change)
-limitful engine is our fork `umgbhalla/limitful` (forked from `andreibondarev/limitful`, MIT), checked out as git submodule at `vendor/limitful` and installed editable in `.venv`. All recording features + Lifelog UI, local-only. Runbook: client-runbook.md. Verified: BLE scan sees our unit at -41 dBm, GATT 632de001 matches. Pairing moves the single bond off the phone; erase-free path needs the USB serial port freed.
+## Where truth lives
 
-## Layout
-- docs/ — findings (ble-protocol.md, firmware-re.md, rea-tooling.md, shell dumps). Source of truth.
-- refs/ — shallow clones of community work (gitignored). Key: shade-familiar/limitless-libre (open fw), axAilotl/limitless-pendant-firmware (dumps, own-key MCUboot over SWD), andreibondarev/limitful + aldrinjenson/pendant-sync (BLE clients), BasedHardware/omi firmware (sparse).
-- dumps/ — our own device dumps (gitignored binaries).
-
-## Work split
-- **nemesis only. Local. No orbit / remote / cloud agents for this project** (owner, 2026-12-17: orbit plan agent got flagged, killed). All RE, analysis, Ghidra, builds and the client run on this laptop.
+- Live tracker/plan: [GOAL.md](GOAL.md)
+- System architecture: [docs/architecture.md](docs/architecture.md)
+- UX/gesture/LED contract: [docs/ux-contract.md](docs/ux-contract.md)
+- Hardware capabilities/pins/IMU: [docs/hardware-capabilities.md](docs/hardware-capabilities.md)
+- Detailed requirements: [docs/allrounder-system-requirements-2026-12-19.md](docs/allrounder-system-requirements-2026-12-19.md)
+- Build/flash/test/recover: [REPRODUCE.md](REPRODUCE.md)
+- Evidence: [docs/evidence/README.md](docs/evidence/README.md)
+- Stock RE reference: [docs/reference/README.md](docs/reference/README.md)
+- Archive: [docs/archive/README.md](docs/archive/README.md)
+- Local layouts: `build/custom-fw`, `build/custom-ble-net`, `build/power-fw`,
+  `build/moment-fw`, `build/moment-ux-test-fw`, `build/moment-imu-test-fw` are
+  gitignored local artifacts; keys stay in `build/custom-fw/keys/`.

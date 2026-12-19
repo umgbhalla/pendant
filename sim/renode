@@ -5,7 +5,7 @@
 # Usage (from repo root):  sim/renode [options] sim/<script>.resc
 RENODE_BIN="/Applications/Renode.app/Contents/MacOS/renode"
 if [ ! -x "$RENODE_BIN" ]; then
-  echo "Renode not found at $RENODE_BIN -- see docs/simulation.md for install." >&2
+  echo "Renode not found at $RENODE_BIN -- see docs/reference/simulation.md for install." >&2
   exit 1
 fi
 exec "$RENODE_BIN" "$@"

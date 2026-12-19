@@ -6,7 +6,7 @@ Anything that writes requires --execute AND --i-mean-it. Writes are allowlisted 
 the payload window 0x20068000-0x2006A000 plus VTOR/MPU-RBAR/NVIC ISER1/ICER1/STIR and
 (optionally) the getopt state words. NVMC/UICR/flash/NAND are refused outright.
 
-Steps (docs/payload-loader-plan.md, docs/rpc-mailbox-proof.md):
+Steps (docs/archive/exploit/payload-loader-plan.md, docs/archive/exploit/rpc-mailbox-proof.md):
   spawn-rpc    load mailbox.S as thread "rpc" (REQ 0x20068430 / RES 0x20068440)
   rpc <op>     host-issued call: uptime | cycles | battery (fixed allowlist in mailbox.S)
   rearm-dump   write getopt_state.optind=1 (+place=EMSG) so 'devmem dump' works again (fast verify)

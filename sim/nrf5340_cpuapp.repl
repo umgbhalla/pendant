@@ -1,7 +1,7 @@
 // nRF5340 application core (Cortex-M33, 1 MB flash @0x0, 512 KB RAM @0x20000000).
 // Hand-written for the Limitless Pendant: upstream Renode ships NO nRF5340
 // platform (only nrf52840). Verified by booting the real stock app-core
-// MCUboot on 2026-12-17 (see docs/simulation.md).
+// MCUboot on 2026-12-17 (see docs/reference/simulation.md).
 //
 // Peripheral addresses use the SECURE 0x50000000 region, matching our unit's
 // shell readings (NVMC 0x50039000, GPIO P0 0x50842500 / P1 0x50842800,

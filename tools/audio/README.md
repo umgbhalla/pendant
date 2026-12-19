@@ -26,7 +26,7 @@ The tool joins the stored audio in order. It ignores status and recording marker
 
 Each packet carries 20 ms of mono Opus audio, which yields 320 samples at 16 kHz. The usual first byte is `0xb8` for one CELT wideband frame. The files contain raw Opus packets. The FFmpeg fallback wraps those packets in temporary Ogg Opus using Limitful's writer.
 
-See [BLE protocol sections 6–8](../../docs/ble-protocol.md#6-flash-page--storage-format) and [our Limitful fork's Ogg writer](https://github.com/umgbhalla/limitful/blob/main/src/limitful/ogg.py).
+See [BLE protocol sections 6–8](../../docs/reference/ble-protocol.md#6-flash-page--storage-format) and [our Limitful fork's Ogg writer](https://github.com/umgbhalla/limitful/blob/main/src/limitful/ogg.py).
 
 ## Live USB microphone bridge
 

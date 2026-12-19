@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""post-dump read-only probe for docs/probe-free-control.md (SPU, MPU, RAM map, config round-trip)."""
+"""post-dump read-only probe for docs/archive/exploit/probe-free-control.md (SPU, MPU, RAM map, config round-trip)."""
 import sys, json; sys.path.insert(0, '/Users/zeus/hub/pendant/tools/usb')
 from pendant_shell import PendantShell
 sh = PendantShell()

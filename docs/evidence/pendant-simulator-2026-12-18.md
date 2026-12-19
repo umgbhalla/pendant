@@ -64,6 +64,6 @@ over 1800 virtual segments without claiming hardware timing/PDM/PSA proof.
   gaps above; applied high-value fixes and parked deeper schema changes
   (star marker v2, ring read error semantics) for later host work.
 - Read-only web research subagent produced hardware facts/links persisted in
-  `docs/hardware-research-2026-12-18.md` (NAND part/single-die hypothesis, IMU
+  `docs/archive/history/hardware-research-2026-12-18.md` (NAND part/single-die hypothesis, IMU
   I2C1, no verified haptic pin, battery/FCC data, community emulator survey,
   anomaly-135 / native_sim / MCUboot references).

@@ -1,55 +1,44 @@
 # `moment` clean profile
 
-Wires the shared pure-C behavior state machines (`firmware/common/state/`) into
-a small product-oriented firmware profile with real hardware glue, without
-audio/Wi-Fi/BLE stacks yet and without touching the loader.
+Tracked product-base firmware: wires the shared pure-C behavior state machines
+(`firmware/common/state/`) with real hardware glue (button `P1.05`, BQ27427
+read-only gauge, RGB LED, PDM→Opus→HPKE sealed capture, star markers, NAND
+read-only diagnostics, own loader recovery). No BLE/Wi-Fi stack in this profile
+yet; BLE/Wi-Fi components were verified separately in the full/power images.
 
-## Shell commands
+## Current image
 
-- `hwprobe` — read-only hardware truth: button `P1.05` (input + pull-up,
-  active-low, logical pressed state), RGB PWM0 readiness/current RGB, and
-  explicitly unverified IMU/NAND/haptic (no guessed pins driven).
-- `nandprobe` — one-shot **read-only** NAND probe (SPIM4 P1.08/09/10, aux
-  P1.07 high-only, CS {P1.13,P1.15,P1.11,P1.12}; READ ID 0x9F ×3 per CS +
-  unique-ID OTP page with feature B0 temporary switch restored/verified; no
-  array erase/program/load/write opcodes; one-shot latch; bounded SPIM4
-  STOP/teardown). Hardware result: CS1 P1.15 + CS3 P1.12 match Micron
-  `00 00 2c 35`, CS0/CS2 zeros; unique IDs valid and **distinct** between
-  CS1/CS3 (`unique_distinct_cs1_cs3=1`), `restored=1` both; teardown
-  stopped/aux_high/bus_released all 1; no array erase/program issued.
+- Signed image: `build/moment-fw/moment.signed.bin` — **511,008 B signed /
+  510,856 B raw**, digest `7ea79dd5…c73ad`, RAM 396,996 B (88.11%).
+- USB `2FE3:0113` "Pendant Moment"; loader unchanged (`53,672 B`, sha256
+  `fee2b4dc…d010`); recovery `2FE3:0110`.
+- Final normal-image 60-min gap-free bench PASS (2026-12-19): 1,801 sealed
+  segments, 3,601.8 s audio over 3,601.913 s, `dropped=0`, `fault=0`,
+  `plaintext_committed=0`, 59 new stars; physical button PASS (tap start, tap
+  star, hold save/stop). Evidence:
+  `docs/evidence/gapfree-continuous-capture-2026-12-18.md`,
+  `docs/evidence/button-physical-test-2026-12-19.md`.
+
+## Shell commands (normal image)
+
 - `state` — capture/storage/power/UX FSM states, stars/sessions, dropped/
-  committed counts, plaintext/sealed/plaintext_committed invariants, policy flags.
-- `fsm` — `fsm tap|hold|fault|recover` for capture/UX path; a real capture worker
-  streams native PDM→Opus CELT 2 s segments, seals each in RAM, and commits only
-  encrypted OPNDES1 containers. `fsm storage ...` manual path remains for tests
-  when no audio session is active.
-- `sealed list` / `sealed read <seq>` — inspect/dump sealed containers over USB
-  (host `tools/audio/sealed_read.py` HPKE-opens and decodes them locally).
-- `ownerkey [130-hex]` — show/set RAM-only HPKE recipient public key (lab default
-  matches local host test key; private key never in firmware).
-- `nandread <cs 0..3> <row 0..131071> [dump]` — repeatable read-only raw NAND
-  page reader (4352 B main+spare, ECC-enabled config 0x10 check, no feature
-  write/erase/program); host `tools/usb/nand_read_backup.py` double-reads,
-  CRC/sha verifies, and stores private selected-page backups.
-- `marks list` — list durable star markers from the dedicated 8 KiB
-  `pendant_marks` partition (`0xFE000..0x100000`, CRC32/readback, survives
-  reboot); `fsm tap` during recording writes a marker with session/star/frame/
-  uptime/nearest-seq.
-- `battery [read]`, `led [r g b|off]`, `netstatus`, `recovery`, `reboot`.
-- `recovery` retains the proven path to loader USB serial recovery `2FE3:0110`.
-- Native capture path: nRF PDM DMIC + Opus 1.6.1 fixed-point CELT on-device
-  (24 kbit/s, 60 B/20 ms, 2 s segments, 7,160 B sealed stored per segment);
-  plaintext is RAM-only and never committed as plaintext. Current footprint:
-  507,356 B raw / 507,507 B signed, `imgtool verify` OK digest
-  `60abed9b…efbf`; board storage overlay adds 8 KiB `pendant_marks` (nRF70
-  patch region reduced to 0x16000; unused by this profile); artifact
-  `build/moment-fw/moment.signed.bin`;
-  evidence `docs/evidence/firmware-moment-audio-2026-12-18.md`,
-  `docs/evidence/star-markers-and-bench-2026-12-18.md`,
-  `docs/evidence/nand-readonly-probe-2026-12-18.md`.
-- Continuous bench harness: `tools/audio/moment_bench.py` — 60-min run completed
-  (3606.1 s, 1463 sealed 2 s segments, 0 faults/dropped, 59 new stars/total 60
-  marks; cadence ~2.465 s/segment => ~19% inter-segment gap, not gap-free yet).
+  committed counts, plaintext/sealed/plaintext_committed invariants.
+- `fsm` — `fsm tap|hold|fault|recover`; real capture worker streams PDM→Opus
+  CELT 2 s segments, seals HPKE in RAM, commits only encrypted OPNDES1
+  containers. `fsm storage ...` manual test path when no audio active.
+- `hwprobe` — read-only button/RGB check; reports unverified pins as none.
+- `sealed list` / `sealed read <seq>` — inspect/dump sealed records (host
+  `tools/audio/sealed_read.py` HPKE-opens/decodes locally).
+- `marks list` — durable star markers in 8 KiB `pendant_marks` partition
+  (`0xFE000..0x100000`, CRC/readback, reboot-verified).
+- `ownerkey [130-hex]` — show/set RAM-only HPKE recipient public key (lab
+  default matches local host test key; private key never in firmware).
+- `nandprobe` — one-shot read-only NAND ID + unique-ID OTP probe (CS1 P1.15 /
+  CS3 P1.12 verified Micron 2C35 distinct dies; no array writes).
+- `nandread <cs 0..3> <row 0..131071> [dump]` — repeatable read-only raw page
+  reader; host `tools/usb/nand_read_backup.py` verifies/stores private backups.
+- `battery [read]`, `led [r g b|off]`, `recovery`, `reboot`.
+- `recovery` — proven path to loader USB serial recovery `2FE3:0110`.
 
 ## Build
 
@@ -58,17 +47,30 @@ tools/build-moment-fw.sh
 ```
 
 Configurable local inputs: `PENDANT_APP_KEY`, `PENDANT_NET_IMAGE_BIN`,
-`PENDANT_BOARD_ROOT`, `BUILD`. Loader geometry/overlays are shared from the
-power-monitor profile; the script renders `sysbuild.conf.in` into gitignored
-`build/moment-fw/moment-sysbuild.conf`. Current verified image: 257,536 B raw /
-257,687 B signed, 31.13% flash / 38.76% RAM, `imgtool verify` OK (digest
-`f84f6e61…8455`); script preserves a copy at `build/moment-fw/moment.signed.bin`
-and the transient build cache was purged.
+`PENDANT_BOARD_ROOT`, `OUT_DIR`, `BUILD`; loader geometry/overlays are shared
+from the power-monitor profile. The script renders `sysbuild.conf.in` into
+gitignored `<OUT_DIR>/moment-sysbuild.conf`, runs sysbuild/west, verifies the
+signed image (`imgtool.py verify`), prints sizes/hashes and preserves
+`moment.signed.bin` in `<OUT_DIR>`. Current product base uses the default
+`build/moment-fw`; artifact layout is internal flash app slot
+`0x14000..0xDE000` with audio/OTA regions shared from the power profile.
 
-Device currently runs this profile as USB `2FE3:0113` “Pendant Moment” (port can
-renumber; use `/dev/cu.usbmodem*`). Full app and power-monitor images remain in
-`build/custom-fw/` and `build/power-fw/` for recovery/restore via loader upload.
+## Compile-time-gated test features (separate test images)
 
-Architecture note: firmware stays C/Zephyr (no NCS Rust integration; fixed
-static FSMs, no heap). Rust/FFI is not used for firmware now; see
-`docs/evidence/firmware-moment-profile-2026-12-18.md`.
+- `PENDANT_UX_TEST=1` — adds `firmware/moment/src/ux_test.{h,c}`: timer-driven
+  RGB pattern engine (official/legacy themes), gesture recognizer
+  (double-tap preview, tap-then-hold dry run, very-long fault-only) and
+  `uxtest ...` shell diagnostics; separate OUT_DIR `build/moment-ux-test-fw`.
+- `PENDANT_IMU_TEST=1` — adds `firmware/moment/src/imu_test.{h,c}` +
+  `sysbuild/app_imu.overlay`: raw I2C1 LSM6DSM-family at `0x6A`, `imu` shell
+  commands (info/reset/read/regs/fifo/record/gradient/monitor/tap/wake/d6d/
+  tilt/pinscan), 104 Hz FIFO 30 s recordings, orientation→LED gradient, and
+  (with UX test) idle single-tap 120 s gradient demo. Current combined test
+  image: `build/moment-imu-test-fw/moment.signed.bin` (531,259 B signed,
+  FLASH 64.20% / RAM 88.63%). Test-only; never ship in product image.
+
+Test details/evidence: `docs/evidence/ux-imu-test-firmware-2026-12-19.md`;
+contracts: `docs/ux-contract.md`, `docs/hardware-capabilities.md`; active
+runbook: `REPRODUCE.md`. Firmware stays C/Zephyr (fixed static FSMs, no heap;
+no NCS Rust integration). Full app and power-monitor recovery images remain in
+`build/custom-fw/` and `build/power-fw/` for restore via loader upload.
