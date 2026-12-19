@@ -74,6 +74,14 @@ Exact logs, hashes, and command output live in `docs/evidence/` (index:
   `build/moment-fw/moment.signed.bin`), USB `2FE3:0113` "Pendant Moment",
   flashed through the unchanged loader (`53,672 B`, sha256
   `fee2b4dc…d010`) via `recovery` → `2FE3:0110`; loader was not modified.
+- **Physical button test PASS (2026-12-19):** real button press started capture
+  (`MOMENT_REC` session3); taps while recording `held_ms=141/181 gesture=TAP`
+  wrote durable stars `marker_seq=321/322` (`STAR_FLASH`→green, capture
+  uninterrupted); hold `held_ms=1602 gesture=HOLD` saved/stopped
+  (`capture ev=2 act=2 IDLE`, LED off, final partial `seq=5067` 80 frames
+  sealed, `session_err=0 fault=0`); idle hold ignored; final state
+  `capture=IDLE stars=193 committed=1865 fault=0`; evidence
+  `docs/evidence/button-physical-test-2026-12-19.md`.
 - Final 60-min bench PASS (2026-12-19): `1,801` new sealed segments,
   `180,090` frames = `3,601.8 s` audio over `3,601.913 s` window (99.997 %),
   `dropped=0`, `fault=0`, `plaintext_committed=0`, `59` new durable stars
@@ -136,13 +144,20 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       264,943 B / 32.01% flash / 38.57% RAM; full app frozen as recovery image.
       Evidence: `docs/evidence/firmware-foundation-2026-12-18.md`. Remaining
       clean-foundation work: shared state-machine/profile modules.
-- [~] **Pin / hardware truth probe (read-only):** added `hwprobe` in clean
-      `firmware/moment/` profile + flashed hardware-verified: button `P1.05`
-      input+pull-up active-low reads released (`pressed=0`), RGB PWM0 ready and
-      channel readbacks work (`red 255→255,0,0`, `green→0,255,0`, `off→0,0,0`);
-      IMU/NAND/haptic remain explicitly unverified (no guessed pins driven).
-      Physical button press still untested (shell `fsm tap|hold` exercises the
-      same event path). Evidence: `docs/evidence/firmware-moment-profile-2026-12-18.md`.
+- [x] **Pin / hardware truth probe (read-only) + physical button test:** added
+      `hwprobe` in clean `firmware/moment/` profile + flashed hardware-verified:
+      button `P1.05` input+pull-up active-low reads released (`pressed=0`), RGB
+      PWM0 ready and channel readbacks work (`red 255→255,0,0`,
+      `green→0,255,0`, `off→0,0,0`); IMU/NAND/haptic remain explicitly
+      unverified (no guessed pins driven). **Physical button interaction PASS
+      (2026-12-19):** tap start capture (MOMENT_REC session3), quick taps while
+      recording `held_ms=141/181 gesture=TAP` wrote durable stars
+      (`marker_seq=321/322`, `STAR_FLASH`→green, capture uninterrupted), hold
+      `held_ms=1602 gesture=HOLD` saved/stopped (`capture ev=2 act=2 IDLE`,
+      LED off, final partial `seq=5067` 80 frames sealed, `fault=0`); second
+      hold while idle safely ignored. Evidence:
+      `docs/evidence/firmware-moment-profile-2026-12-18.md`,
+      `docs/evidence/button-physical-test-2026-12-19.md`.
 - [~] **NAND scratch gate:** design + hardware test plan written
       (`docs/nand-scratch-gate-plan-2026-12-18.md`); host-side seal-only
       log-structured ring/FTL implemented in `firmware/common/storage/nand_ring.{h,c}`
