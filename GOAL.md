@@ -1,7 +1,8 @@
 # GOAL — own the Limitless Pendant, build a local-first private memory pendant
 
-Status: **win state 3 achieved (ownership) · product phase P0 next** · updated
-2026-12-18 · owner's device · local-only · no probe/SWD · no cloud agents.
+Status: **win state 3 achieved (ownership) · P0 gap-free 60-min bench PASS
+(2026-12-19) · device-side storage/provisioning next** · updated 2026-12-19 ·
+owner's device · local-only · no probe/SWD · no cloud agents.
 
 ## 1. North-star goal
 
@@ -33,8 +34,11 @@ paths.
   inviolable; no radio OTA until shim/dual-slot + authenticated control pass
   power-cut drills.
 - **Paused / not wanted now:** a true macOS system virtual-microphone driver
-  (BlackHole/loopback HAL). Keep the USB live bridge (`tools/audio/pendant_mic.py`)
-  as WAV/UDP/FIFO/CoreAudio host output only.
+  (BlackHole/loopback HAL); **Limitful integration and host companion `pendantd`
+  vault/UI/index/STT/search/recall are de-prioritized (owner, 2026-12-19).**
+  Priority is device firmware: capture/storage/NAND, power/sensor behavior,
+  minimal provisioning/transfer, then OTA. Keep only minimal host tools for
+  decrypt/decode verification, backups, provisioning/transfer helpers.
 
 ## 2. Current reality (verified on the owned device, 2026-12-18)
 
@@ -63,17 +67,24 @@ Exact logs, hashes, and command output live in `docs/evidence/` (index:
 
 ### Current running device / recovery (state at last update)
 
-- **Device is safely unplugged by owner (idle; no active capture/shell/lock).**
-  Last flashed image is the clean **`moment` gap-free-fix build** (signed
-  **511,008 B** / raw **510,856 B**, digest `7ea79dd5…c73ad`, preserved
+- **Device connected on USB and idle after the final 60-minute bench pass
+  (safe to unplug; no active capture/shell/lock).** Last flashed image is the
+  clean **`moment` gap-free-fix build** (signed **511,008 B** / raw
+  **510,856 B**, digest `7ea79dd5…c73ad`, preserved
   `build/moment-fw/moment.signed.bin`), USB `2FE3:0113` "Pendant Moment",
   flashed through the unchanged loader (`53,672 B`, sha256
   `fee2b4dc…d010`) via `recovery` → `2FE3:0110`; loader was not modified.
-- Last on-device state before unplug (forced marks-wrap stress): `capture=IDLE
-  storage=IDLE dropped=0 committed=35 fault=0 plaintext_committed=0
-  audio_busy=0`; marks journal wrapped cleanly at `marker_seq=257`
-  (`count=5 slots=128`, all `crc_ok=1`); sealed ring `valid=5 max_seq=3237`
-  encrypted `flags=2 crc_ok=1`. Final 60-min re-bench is **pending replug**.
+- Final 60-min bench PASS (2026-12-19): `1,801` new sealed segments,
+  `180,090` frames = `3,601.8 s` audio over `3,601.913 s` window (99.997 %),
+  `dropped=0`, `fault=0`, `plaintext_committed=0`, `59` new durable stars
+  (total marks `count=64 slots=128`), latest ring `valid=5 max_seq=5038` all
+  `flags=2 crc_ok=1`; final partial `seq=5038` host-opened/decoded to 1.820 s
+  WAV. Final idle state: `capture=IDLE storage=IDLE power=BATTERY_OK ux=OFF
+  stars=191 session=2 dropped=0 committed=1836 fault=0 plaintext=0
+  sealed=0 plaintext_committed=0 audio_busy=0`. Forced marks-wrap stress had
+  separately passed (132 markers, erase/restart at `marker_seq=257`, 35 sealed
+  segments, 0 faults). Evidence:
+  `docs/evidence/gapfree-continuous-capture-2026-12-18.md`.
 - Recovery: app shell `recovery` → loader `2FE3:0110` → upload signed app
   `build/moment-fw/moment.signed.bin` (or frozen full-app reference
   `build/custom-fw/build/src/zephyr/zephyr.signed.bin`) with
@@ -84,11 +95,15 @@ Exact logs, hashes, and command output live in `docs/evidence/` (index:
 ### Honest gaps (why ownership ≠ product yet)
 
 - Current product base is the clean `moment` profile; full app remains frozen
-  reference/recovery image. Remaining product gaps: final ≥60-min continuous
-  bench on the fixed capture build, star markers embedded inside sealed audio
-  records, owner-key enrollment/persistent settings, authenticated BLE/sync,
-  and companion vault/index/recall. NAND scratch command is compile-gated and
-  offline-build-checked only — no erase/program has touched the device.
+  reference/recovery image. Remaining device-side gaps: bounded NAND
+  single-block scratch test + NAND ring integration for multi-hour storage,
+  star markers embedded inside sealed audio records, persistent owner-key/
+  settings/time anchor, low-power/IMU/motion/sound-floor truth and adaptive
+  sleep policy, minimal USB/BLE→local Wi-Fi provisioning/transfer, then
+  NAND-staged signed OTA with loader recovery fallback. Limitful/companion
+  `pendantd` are de-prioritized (owner, 2026-12-19). NAND scratch command is
+  compile-gated and offline-build-checked only — no erase/program has touched
+  the device.
 - Raw-capture/host-processing policy (owner, 2026-12-18): device captures
   native/raw-near sensor data; format conversion, transcription, beamforming,
   and selectable algorithms run on the host.
@@ -202,13 +217,14 @@ Goal: prove the hardware/product basis and stop building inside the full-app mon
       encode, signed 511,008 B/raw 510,856 B digest `7ea79dd5…c73ad`, RAM
       396,996 B/88.11 %): forced marks-wrap-during-capture stress PASS (132
       markers, erase/restart at `marker_seq=257`, 35 sealed segments, 0
-      fault/drops, marks/sealed `crc_ok=1`). **Final ≥60-min re-bench pending
-      device replug**; acceptance requires 0 faults/drops/plaintext commits and
-      audio ≈ wall for full 3600 s. Evidence:
+      fault/drops, marks/sealed `crc_ok=1`). **Final 60-min re-bench PASS
+      (2026-12-19):** `1,801` sealed segments, `180,090` frames = `3,601.8 s`
+      audio over `3,601.913 s` (99.997 %), `dropped=0`, `fault=0`,
+      `plaintext_committed=0`, `59` new stars, final ring `max_seq=5038` all
+      `flags=2 crc_ok=1`, host open/decode of partial `seq=5038` OK. Evidence:
       `docs/evidence/firmware-moment-audio-2026-12-18.md`,
       `docs/evidence/gapfree-continuous-capture-2026-12-18.md`. Remaining:
-      final 60-min pass, star markers embedded inside sealed records,
-      owner-key enrollment UX.
+      star markers embedded inside sealed records, owner-key enrollment UX.
 - [ ] **External energy/thermal baseline** and VBUS-aware USB policy; remove
       unconditional `usb_enable(NULL)` only after VBUS detection truth.
 - [x] **Shared behavior state-machine core:** tracked `firmware/common/` pure-C
@@ -255,8 +271,11 @@ Explicit default capture with visible LED feedback; local companion brain.
 - Seal before commit; per-session owner key wrapped to owner if needed; durable
   star markers; host time anchor; fault journal; visible storage/mic/battery
   faults (no optimistic “recording”).
-- Bonded/authenticated BLE sync + USB setup/fallback; companion `pendantd`
-  vault + local STT + search + star timeline/export.
+- Minimal local provisioning/sync: USB setup + authenticated BLE control,
+  optional local Wi-Fi bulk transfer/fallback. **Limitful integration and
+  companion `pendantd` vault/STT/search/UI are de-prioritized (owner,
+  2026-12-19)** — revisit only after device capture/storage/power/transfer
+  fundamentals are solid.
 - **Exit gates:** 7-day pilot: 0 lost committed segments; 100% sync/decrypt/
   offline restore; 0 plaintext committed; 0 default egress; tap ack p95 ≤150 ms;
   top-3 recall ≥90%.
@@ -295,15 +314,20 @@ Explicit default capture with visible LED feedback; local companion brain.
    verified, recovery images preserved
    (`docs/evidence/firmware-state-machines-2026-12-18.md`,
    `docs/evidence/firmware-moment-profile-2026-12-18.md`).
-3. Next: add streaming audio capture/seal path into the clean moment profile
-   (so a real moment commits sealed audio instead of the current FSM-only
-   begin→abort path), then the **NAND scratch gate** design + hardware test plan
-   before promising multi-hour ambient memory. Keep the verified loader and
+3. Device-side next: gap-free continuous capture + seal/commit gate is now
+   **hardware PASS** (final 60-min 2026-12-19: 1,801 segments / 3601.8 s audio /
+   0 faults/drops/plaintext). Next = private target-block NAND backup then
+   owner-approved **NAND scratch gate** + ring integration, minimal persistent
+   settings/owner key + embedded star markers, power/IMU/sound-presence truth,
+   then minimal provisioning/BLE→Wi-Fi transfer. Keep verified loader and
    full-app recovery path intact.
-4. Owner priorities: **auth/security is not a priority now** (keep only safety
-   invariants + no bricking); tests are optional; use local read-only subagent
-   swarms; periodically prune regenerable build caches while preserving keys,
-   recovery images, logs, dumps and refs.
+4. Owner priorities (2026-12-19): **Limitful integration and host `pendantd`
+   companion vault/UI/index/STT/search/recall are NOT priority** — prioritize
+   device firmware, capture/storage/power/provisioning/OTA. **Auth/security is
+   not a priority beyond minimal safety** (fixed one-scheme seal, no excess
+   encryption controls, loader recovery inviolable); tests optional; use local
+   read-only subagent swarms; periodically prune regenerable build caches while
+   preserving keys, recovery images, logs, dumps and refs.
 5. Architecture decision: stay **C/Zephyr** for firmware (NCS 3.4/Zephyr 3.5 has
    no Rust integration; FFI/toolchain risk not worth it for the small static FSM
    core). Keep fixed structs/no heap/strict compile checks; Rust/Python okay for

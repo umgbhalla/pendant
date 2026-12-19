@@ -1,8 +1,11 @@
 # Gap-free continuous PDM→Opus capture + async seal/commit (2026-12-18)
 
-Status: **implementation complete, short benches + forced marker-wrap stress PASS;
-first 60-minute run aborted at 52 min, root cause fixed, final 60-minute re-bench
-pending device replug.** No loader changes were made.
+Status: **PASS — implementation complete; short benches and forced marker-wrap
+stress PASS; final 60-minute bench on the fixed build PASSED on 2026-12-19
+(1,801 sealed segments, 3,601.8 s audio over 3,601.9 s window, 0 faults/drops/
+plaintext commits, 59 durable stars).** The first 60-minute attempt on the
+pre-fix 5-slab build aborted at 52 min; root cause was fixed and the final
+re-bench verified. No loader changes were made.
 
 ## What changed
 
@@ -115,11 +118,40 @@ pending device replug.** No loader changes were made.
   audio_busy=0`; marks `seq=257..261` all `crc_ok=1`, `MARKS_COUNT count=5
   slots=128`; latest sealed ring `valid=5 max_seq=3237`, all `flags=2`
   `crc_ok=1` (e.g. `seq=3237 len=5800 frames=80 packets=81 samples=25600`).
-- **Final 60-minute re-bench on the fixed build: PENDING** — device was safely
-  unplugged by the owner after the wrap stress test (`state` idle, no shell
-  open). Re-run `tools/audio/moment_bench.py --seconds 3600 --star-every 60
-  --state-every 300` after replug; acceptance remains 0 faults/drops/plaintext
-  commits, continuous audio ≈ wall, all sealed entries `crc_ok=1`.
+- **Final 60-minute re-bench on the fixed build: PASS (2026-12-19).**
+  Logs: `build/moment-fw/bench-gapfree15-3600s-2026-12-19.log` /
+  `bench-gapfree15-3600s-2026-12-19-run.log`. Started 2026-12-19T11:21:40+0530,
+  finished 12:21:49+0530 (`elapsed_s=3607.77`).
+  - Session `segments=1801` (1800 full 2 s + final partial 90 frames):
+    `frames=180090` (`audio_ms=3601800` = 3,601.8 s) over
+    `wall_ms=3601913` (3,601.913 s) — **99.997 % audio/wall**
+    (`cap_start=64638533`, `first=64638789`, `last=68240424`,
+    `cap_end=68240446`); `segments=1801`, `drain_blocks=0`.
+  - Durable counters: final `capture=IDLE storage=IDLE power=BATTERY_OK
+    ux=OFF stars=191 session=2 dropped=0 committed=1836 fault=0 plaintext=0
+    sealed=0 plaintext_committed=0 audio_busy=0 audio_segments=1836`
+    (baseline was committed=35 / stars=132 → 1,801 new committed segments,
+    59 new stars). `errors=[]`, `error_lines=0`.
+  - Encoder/coordinator timing: `enc_ms_total=2520443` (≈14.0 ms/frame),
+    `enc_ms_max=17 ms`; `boundary_ms_max=426 ms`, `boundary_count=1800`;
+    `gap_count=6108`, `gap_ms_total=955743`, `gap_ms_max=445` (inter-block/
+    scheduling waits, not lost samples; 18009 PDM blocks × 200 ms = 3,601.8 s).
+  - Final ring: `SEALED_LIST valid=5 max_seq=5038 slots=5`; latest entries
+    `seq=5034..5038`, all `flags=2 kind=encrypted`, `len=7160` full /
+    `seq=5038 len=6480 frames=90 packets=91 samples=28800`, all `crc_ok=1`.
+  - Host open of final partial record `seq=5038` with `sealed_read.py`:
+    `SEALED_OPEN_OK`, container 6477 B, stored 6480 B, plaintext 6268 B,
+    91 packets/90 frames, `OPNDOP1` match, ciphertext has no `OPNDOP1`;
+    decoded WAV 1.820 s 16 kHz mono PCM
+    (`build/moment-fw/gapfree15-5038.wav`; gitignored/private).
+  - Durable marks: `MARKS_COUNT count=64 slots=128` (baseline 5 + 59 new;
+    no wrap in this run because wrap was separately stress-tested above), all
+    reported markers `crc_ok=1`.
+  - Device final state idle; `state` rechecked after `sealed read`:
+    `capture=IDLE storage=IDLE power=BATTERY_OK ux=OFF stars=191 session=2
+    dropped=0 committed=1836 fault=0 plaintext_committed=0 audio_busy=0`.
+  - Acceptance met: 0 faults/drops/plaintext commits, continuous audio ≈ wall,
+    all sealed entries `crc_ok=1`, loader/recovery untouched.
 
 ## NAND compile-gate check (offline; not flashed)
 
@@ -162,6 +194,9 @@ Re-run 2026-12-18 after fixes:
 - `build/moment-fw/build-gapfree15-2026-12-18.log`,
   `build/moment-fw/upload-gapfree15-2026-12-18.log`
 - `build/moment-fw/build-gapfree15-scratch-check.log`
+- `build/moment-fw/bench-gapfree15-3600s-2026-12-19.log` (+run log; final PASS)
 - `build/moment-fw/moment.signed.bin` / `moment.bin` (fixed normal build)
 - `build/moment-fw/gapfree14-3202.wav` (host-decoded last record from aborted
   run; private sample)
+- `build/moment-fw/gapfree15-5038.wav` (host-decoded final partial record of
+  final PASS run; private sample)

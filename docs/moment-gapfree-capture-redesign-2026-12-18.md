@@ -106,6 +106,9 @@ seal-before-commit invariant:
   **before** stats/callbacks, and raising slab count 5 → 7. The fixed build
   (signed 511,008 B, RAM 396,996 B/88.11 %) passed a forced marks-wrap stress
   during active capture (132 markers, erase/restart at `marker_seq=257`, 35
-  sealed segments, 0 fault/drops, marks/sealed `crc_ok=1`). Final ≥60-minute
-  re-bench on the fixed build is pending device replug; see
-  `docs/evidence/gapfree-continuous-capture-2026-12-18.md`.
+  sealed segments, 0 fault/drops, marks/sealed `crc_ok=1`). **Final 60-minute
+  re-bench PASSED (2026-12-19):** 1,801 sealed segments, 180,090 frames =
+  3,601.8 s audio over a 3,601.913 s window (99.997 %), dropped=0, fault=0,
+  plaintext_committed=0, 59 new durable stars, final ring max_seq=5038 all
+  flags=2 `crc_ok=1`; final partial seq5038 host-opened/decoded to 1.820 s WAV.
+  See `docs/evidence/gapfree-continuous-capture-2026-12-18.md`.
