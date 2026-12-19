@@ -53,6 +53,31 @@ target_include_directories(app PRIVATE
 # Compile-time-gated single-block NAND scratch diagnostic (default disabled).
 # Enable only for an owner-approved scratch-build with a private target-block
 # backup: -DPENDANT_NAND_SCRATCH_BLOCK=<0..2047> -DPENDANT_NAND_SCRATCH_CS=<1|3>.
+set(PENDANT_UX_TEST "" CACHE STRING
+    "Enable UX test firmware (gesture/LED/preview hooks; separate test image)")
+# Sysbuild does not forward arbitrary app cache variables; honor exported env.
+if(DEFINED ENV{PENDANT_UX_TEST} AND NOT "$ENV{PENDANT_UX_TEST}" STREQUAL "")
+  set(PENDANT_UX_TEST "$ENV{PENDANT_UX_TEST}")
+endif()
+if(PENDANT_UX_TEST)
+  target_sources(app PRIVATE src/ux_test.c)
+  target_compile_definitions(app PRIVATE
+    PENDANT_UX_TEST=1
+    PENDANT_FEATURE_AMBIENT_CAPTURE=1
+  )
+endif()
+
+# Compile-time-gated IMU bring-up test commands (separate test image only).
+set(PENDANT_IMU_TEST "" CACHE STRING
+    "Enable IMU bring-up test commands (imu ...) in a test image")
+if(DEFINED ENV{PENDANT_IMU_TEST} AND NOT "$ENV{PENDANT_IMU_TEST}" STREQUAL "")
+  set(PENDANT_IMU_TEST "$ENV{PENDANT_IMU_TEST}")
+endif()
+if(PENDANT_IMU_TEST)
+  target_sources(app PRIVATE src/imu_test.c)
+  target_compile_definitions(app PRIVATE PENDANT_IMU_TEST=1)
+endif()
+
 set(PENDANT_NAND_SCRATCH_BLOCK "-1" CACHE STRING
     "Single-block NAND scratch block 0..2047; -1 disables the nandscratch command")
 set(PENDANT_NAND_SCRATCH_CS "3" CACHE STRING

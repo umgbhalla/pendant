@@ -34,6 +34,14 @@ if [ -n "${PENDANT_NAND_SCRATCH_CS:-}" ]; then
   export PENDANT_NAND_SCRATCH_CS
   SCRATCH_ARGS+=("-DPENDANT_NAND_SCRATCH_CS=$PENDANT_NAND_SCRATCH_CS")
 fi
+if [ -n "${PENDANT_UX_TEST:-}" ]; then
+  export PENDANT_UX_TEST
+  SCRATCH_ARGS+=("-DPENDANT_UX_TEST=$PENDANT_UX_TEST")
+fi
+if [ -n "${PENDANT_IMU_TEST:-}" ]; then
+  export PENDANT_IMU_TEST
+  SCRATCH_ARGS+=("-DPENDANT_IMU_TEST=$PENDANT_IMU_TEST")
+fi
 
 west build -b open_pendant/nrf5340/cpuapp --sysbuild -s "$SRC" -d "$BUILD" --pristine=auto -- \
   -DPENDANT_BOARD_ROOT="$BOARD_ROOT" \

@@ -18,12 +18,21 @@
 #include <zephyr/sys/reboot.h>
 #include <zephyr/usb/usb_device.h>
 
+#ifdef PENDANT_UX_TEST
+#include <soc.h>
+#include <hal/nrf_reset.h>
+#endif
+
 #include "battery.h"
 #include "hwprobe.h"
 #include "led.h"
 #include "moment_audio.h"
 #include "nand_scratch.h"
 #include "star_marks.h"
+#include "ux_test.h"
+#ifdef PENDANT_IMU_TEST
+#include "imu_test.h"
+#endif
 #include "pendant/capture_fsm.h"
 #include "pendant/power_fsm.h"
 #include "pendant/storage_fsm.h"
@@ -43,6 +52,12 @@ static uint32_t g_audio_segments;
 static int64_t g_session_start_ms;
 static atomic_t g_audio_queue_error = ATOMIC_INIT(0);
 static K_SEM_DEFINE(g_audio_start_sem, 0, 1);
+
+#ifdef PENDANT_UX_TEST
+#define MOMENT_STAR_FLASH_MS 300
+#else
+#define MOMENT_STAR_FLASH_MS 120
+#endif
 
 /* Feature-gated NAND scratch module refuses while audio session is active. */
 bool pendant_moment_audio_busy(void)
@@ -96,6 +111,12 @@ static void update_ux_locked(void)
 	if (pat == g_last_pattern) {
 		return;
 	}
+#ifdef PENDANT_UX_TEST
+	ux_test_set_base_pattern(pat);
+	g_last_pattern = pat;
+	printk("MOMENT_UX: pattern=%s theme=%s test=1\n",
+	       pendant_ux_led_name(pat), ux_test_theme_name());
+#else
 	uint8_t rgb[3];
 
 	pendant_ux_led_rgb(pat, rgb);
@@ -104,6 +125,7 @@ static void update_ux_locked(void)
 	g_last_pattern = pat;
 	printk("MOMENT_UX: pattern=%s rgb=%u,%u,%u rc=%d\n",
 	       pendant_ux_led_name(pat), rgb[0], rgb[1], rgb[2], rc);
+#endif
 }
 
 static enum pendant_capture_action
@@ -184,7 +206,8 @@ apply_capture_event_locked(enum pendant_capture_event ev)
 			       (unsigned long long)mark.uptime_ms,
 			       mark.nearest_seq);
 			g_star_flash = true;
-			k_work_reschedule(&star_done_work, K_MSEC(120));
+			k_work_reschedule(&star_done_work,
+					  K_MSEC(MOMENT_STAR_FLASH_MS));
 		} else {
 			/* No optimistic star flash when durable marker write failed. */
 			printk("MOMENT_MARK: record failed rc=%d\n", mrc);
@@ -229,6 +252,300 @@ apply_storage_event_locked(enum pendant_storage_event ev)
 	return act;
 }
 
+#ifdef PENDANT_UX_TEST
+enum moment_test_gesture {
+	MOMENT_GESTURE_TAP = 0,
+	MOMENT_GESTURE_DOUBLE_TAP,
+	MOMENT_GESTURE_HOLD,
+	MOMENT_GESTURE_VERY_LONG,
+	MOMENT_GESTURE_TAP_THEN_HOLD,
+};
+
+enum moment_synth_kind {
+	SYNTH_NONE = 0,
+	SYNTH_TAP,
+	SYNTH_HOLD,
+	SYNTH_DOUBLE,
+	SYNTH_TAP_HOLD,
+	SYNTH_VERY_LONG,
+};
+
+#define UXTEST_TAP_MAX_MS       500U
+#define UXTEST_HOLD_MIN_MS      1500U
+#define UXTEST_VERY_LONG_MS     10000U
+#define UXTEST_TAP_CONFIRM_MS   350U
+#define UXTEST_DOUBLE_P1_MS     120U
+#define UXTEST_DOUBLE_GAP_MS    100U
+#define UXTEST_DOUBLE_P2_MS     120U
+#define UXTEST_TAP_HOLD_P1_MS   120U
+#define UXTEST_TAP_HOLD_GAP_MS  100U
+
+static K_MUTEX_DEFINE(synth_lock);
+static enum moment_synth_kind synth_kind = SYNTH_NONE;
+static int64_t synth_start_ms;
+static uint32_t synth_param_ms;
+static uint32_t synth_total_ms;
+static bool g_button_trace;
+
+static const char *moment_test_gesture_name(enum moment_test_gesture g)
+{
+	switch (g) {
+	case MOMENT_GESTURE_TAP:
+		return "TAP";
+	case MOMENT_GESTURE_DOUBLE_TAP:
+		return "DOUBLE_TAP";
+	case MOMENT_GESTURE_HOLD:
+		return "HOLD";
+	case MOMENT_GESTURE_VERY_LONG:
+		return "VERY_LONG";
+	case MOMENT_GESTURE_TAP_THEN_HOLD:
+		return "TAP_THEN_HOLD";
+	default:
+		return "?";
+	}
+}
+
+static uint32_t synth_calc_total(enum moment_synth_kind kind, uint32_t param)
+{
+	switch (kind) {
+	case SYNTH_TAP:
+		return param ? param : 150U;
+	case SYNTH_HOLD:
+		return param ? param : 1600U;
+	case SYNTH_DOUBLE:
+		return UXTEST_DOUBLE_P1_MS + UXTEST_DOUBLE_GAP_MS +
+		       UXTEST_DOUBLE_P2_MS;
+	case SYNTH_TAP_HOLD:
+		return UXTEST_TAP_HOLD_P1_MS + UXTEST_TAP_HOLD_GAP_MS +
+		       (param ? param : 1700U);
+	case SYNTH_VERY_LONG:
+		return param ? param : 10050U;
+	case SYNTH_NONE:
+	default:
+		return 0U;
+	}
+}
+
+static int synth_queue(enum moment_synth_kind kind, bool has_ms,
+		       uint32_t param_ms)
+{
+	if (has_ms && (param_ms < 20U || param_ms > 50000U)) {
+		return -EINVAL;
+	}
+	k_mutex_lock(&synth_lock, K_FOREVER);
+	if (synth_kind != SYNTH_NONE) {
+		k_mutex_unlock(&synth_lock);
+		return -EBUSY;
+	}
+	synth_kind = kind;
+	synth_param_ms = has_ms ? param_ms : 0U;
+	synth_total_ms = synth_calc_total(kind, synth_param_ms);
+	synth_start_ms = k_uptime_get();
+	k_mutex_unlock(&synth_lock);
+	return 0;
+}
+
+static bool synth_level_at(int64_t now)
+{
+	bool level = false;
+
+	k_mutex_lock(&synth_lock, K_FOREVER);
+	if (synth_kind != SYNTH_NONE) {
+		uint32_t t = (uint32_t)(now - synth_start_ms);
+
+		if (t >= synth_total_ms) {
+			synth_kind = SYNTH_NONE;
+			level = false;
+		} else {
+			switch (synth_kind) {
+			case SYNTH_TAP:
+			case SYNTH_HOLD:
+			case SYNTH_VERY_LONG:
+				level = true;
+				break;
+			case SYNTH_DOUBLE:
+				level = (t < UXTEST_DOUBLE_P1_MS) ||
+					(t >= UXTEST_DOUBLE_P1_MS +
+					      UXTEST_DOUBLE_GAP_MS &&
+					 t < synth_total_ms);
+				break;
+			case SYNTH_TAP_HOLD: {
+				uint32_t hold2 = synth_param_ms ?
+							 synth_param_ms : 1700U;
+				uint32_t second = UXTEST_TAP_HOLD_P1_MS +
+						  UXTEST_TAP_HOLD_GAP_MS;
+
+				level = (t < UXTEST_TAP_HOLD_P1_MS) ||
+					(t >= second &&
+					 t < second + hold2);
+				break;
+			}
+			default:
+				break;
+			}
+		}
+	}
+	k_mutex_unlock(&synth_lock);
+	return level;
+}
+
+static int moment_apply_gesture_locked(enum moment_test_gesture g)
+{
+#ifdef PENDANT_IMU_TEST
+	if (imu_gradient_active()) {
+		printk("MOMENT_IMU: gesture=%s exits gradient mode\n",
+		       moment_test_gesture_name(g));
+		imu_gradient_stop();
+		return 0;
+	}
+#endif
+	switch (g) {
+	case MOMENT_GESTURE_TAP:
+#ifdef PENDANT_IMU_TEST
+		if (g_cap.state == PENDANT_CAPTURE_IDLE && !g_audio_busy) {
+			int grc = imu_gradient_start(120000U);
+
+			if (grc == 0) {
+				printk("MOMENT_IMU: single_tap gradient_mode=1 duration_ms=%u\n",
+				       120000U);
+				return 0;
+			}
+			printk("MOMENT_IMU: gradient start failed rc=%d\n", grc);
+		}
+#endif
+		return (int)apply_capture_event_locked(PENDANT_CAP_EV_TAP);
+	case MOMENT_GESTURE_HOLD:
+		if (g_cap.state == PENDANT_CAPTURE_FAULT) {
+			printk("MOMENT_UXTEST: hold_in_fault recover=1\n");
+			return (int)apply_capture_event_locked(
+				PENDANT_CAP_EV_RECOVER_OK);
+		}
+		return (int)apply_capture_event_locked(PENDANT_CAP_EV_HOLD);
+	case MOMENT_GESTURE_DOUBLE_TAP:
+		printk("MOMENT_UXTEST: double_tap preview_only=1 no_capture_change=1\n");
+		(void)ux_test_play_named("sync_cyan_blink", 1000U);
+		return 0;
+	case MOMENT_GESTURE_TAP_THEN_HOLD:
+		printk("MOMENT_UXTEST: tap_then_hold dry_run=1 no_erase_no_unpair=1\n");
+		(void)ux_test_play_named("reset_purple", 2000U);
+		return 0;
+	case MOMENT_GESTURE_VERY_LONG:
+		if (g_cap.state == PENDANT_CAPTURE_FAULT) {
+			printk("MOMENT_UXTEST: very_long recover=1\n");
+			return (int)apply_capture_event_locked(
+				PENDANT_CAP_EV_RECOVER_OK);
+		}
+		printk("MOMENT_UXTEST: very_long test_only noop state=%s\n",
+		       pendant_capture_state_name(g_cap.state));
+		return 0;
+	default:
+		return 0;
+	}
+}
+
+static void moment_handle_gesture(enum moment_test_gesture g,
+				  uint32_t held_ms, bool synthetic)
+{
+	k_mutex_lock(&g_lock, K_FOREVER);
+	printk("MOMENT_BUTTON: released held_ms=%u gesture=%s synthetic=%d\n",
+	       held_ms, moment_test_gesture_name(g), synthetic ? 1 : 0);
+	(void)moment_apply_gesture_locked(g);
+	k_mutex_unlock(&g_lock);
+}
+
+static void button_thread(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	bool was_pressed = false;
+	bool pending_tap = false;
+	bool second_press = false;
+	bool press_synthetic = false;
+	bool pending_synthetic = false;
+	int64_t press_ms = 0;
+	int64_t pending_deadline = 0;
+	uint32_t pending_held = 0;
+
+	for (;;) {
+		int64_t now = k_uptime_get();
+
+		if (pending_tap && !was_pressed && now >= pending_deadline) {
+			pending_tap = false;
+			moment_handle_gesture(MOMENT_GESTURE_TAP,
+					      pending_held, pending_synthetic);
+		}
+		bool phys_pressed = false;
+		int rc = hwprobe_read_button(&phys_pressed);
+
+		if (rc != 0) {
+			phys_pressed = false;
+		}
+		bool synth_pressed = synth_level_at(now);
+		bool pressed = phys_pressed || synth_pressed;
+		bool this_synthetic = synth_pressed && !phys_pressed;
+
+		if (pressed && !was_pressed) {
+			if (g_button_trace) {
+				printk("MOMENT_BUTTON: press_down synthetic=%d pending=%d\n",
+				       this_synthetic ? 1 : 0,
+				       pending_tap ? 1 : 0);
+			}
+			if (pending_tap) {
+				pending_tap = false;
+				second_press = true;
+			} else {
+				second_press = false;
+			}
+			press_ms = now;
+			press_synthetic = this_synthetic;
+			was_pressed = true;
+		} else if (!pressed && was_pressed) {
+			uint32_t held_ms = (uint32_t)(now - press_ms);
+			bool syn = press_synthetic;
+
+			was_pressed = false;
+			if (second_press) {
+				second_press = false;
+				if (held_ms >= UXTEST_VERY_LONG_MS) {
+					moment_handle_gesture(
+						MOMENT_GESTURE_VERY_LONG,
+						held_ms, syn);
+				} else if (held_ms >= UXTEST_HOLD_MIN_MS) {
+					moment_handle_gesture(
+						MOMENT_GESTURE_TAP_THEN_HOLD,
+						held_ms, syn);
+				} else if (held_ms < UXTEST_TAP_MAX_MS) {
+					moment_handle_gesture(
+						MOMENT_GESTURE_DOUBLE_TAP,
+						held_ms, syn);
+				} else {
+					printk("MOMENT_BUTTON: combo_ignored held_ms=%u synthetic=%d\n",
+					       held_ms, syn ? 1 : 0);
+				}
+			} else if (held_ms >= UXTEST_VERY_LONG_MS) {
+				moment_handle_gesture(MOMENT_GESTURE_VERY_LONG,
+						      held_ms, syn);
+			} else if (held_ms >= UXTEST_HOLD_MIN_MS) {
+				moment_handle_gesture(MOMENT_GESTURE_HOLD,
+						      held_ms, syn);
+			} else if (held_ms < UXTEST_TAP_MAX_MS) {
+				pending_tap = true;
+				pending_held = held_ms;
+				pending_synthetic = syn;
+				pending_deadline = now + UXTEST_TAP_CONFIRM_MS;
+			} else {
+				/* 500..1499 ms remains TAP to preserve the
+				 * verified existing behavior. */
+				moment_handle_gesture(MOMENT_GESTURE_TAP,
+						      held_ms, syn);
+			}
+		}
+		k_sleep(K_MSEC(20));
+	}
+}
+#else /* !PENDANT_UX_TEST */
 static void button_thread(void *p1, void *p2, void *p3)
 {
 	ARG_UNUSED(p1);
@@ -266,6 +583,7 @@ static void button_thread(void *p1, void *p2, void *p3)
 		k_sleep(K_MSEC(20));
 	}
 }
+#endif /* PENDANT_UX_TEST */
 
 static int on_session_segment(void *user,
 			      const struct micaudio_opus_segment_info *info,
@@ -653,6 +971,344 @@ static int cmd_reboot(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_CMD_REGISTER(reboot, NULL, "Cold reboot the app core", cmd_reboot);
 
+#ifdef PENDANT_UX_TEST
+static bool uxtest_eq_ci(const char *a, const char *b)
+{
+	if (a == NULL || b == NULL) {
+		return false;
+	}
+	while (*a != '\0' && *b != '\0') {
+		char ca = *a++;
+		char cb = *b++;
+
+		if (ca >= 'A' && ca <= 'Z') {
+			ca = (char)(ca - 'A' + 'a');
+		}
+		if (cb >= 'A' && cb <= 'Z') {
+			cb = (char)(cb - 'A' + 'a');
+		}
+		if (ca != cb) {
+			return false;
+		}
+	}
+	return *a == '\0' && *b == '\0';
+}
+
+static bool uxtest_parse_capture(const char *s,
+				 enum pendant_capture_state *out)
+{
+	static const struct {
+		const char *name;
+		enum pendant_capture_state state;
+	} map[] = {
+		{ "idle", PENDANT_CAPTURE_IDLE },
+		{ "moment_rec", PENDANT_CAPTURE_MOMENT_REC },
+		{ "ambient_armed", PENDANT_CAPTURE_AMBIENT_ARMED },
+		{ "paused", PENDANT_CAPTURE_PAUSED },
+		{ "fault", PENDANT_CAPTURE_FAULT },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(map); i++) {
+		if (uxtest_eq_ci(s, map[i].name)) {
+			*out = map[i].state;
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool uxtest_parse_power(const char *s, enum pendant_power_state *out)
+{
+	static const struct {
+		const char *name;
+		enum pendant_power_state state;
+	} map[] = {
+		{ "battery_ok", PENDANT_POWER_BATTERY_OK },
+		{ "charging", PENDANT_POWER_CHARGING },
+		{ "low_battery", PENDANT_POWER_LOW_BATTERY },
+		{ "critical_battery", PENDANT_POWER_CRITICAL_BATTERY },
+		{ "thermal_fault", PENDANT_POWER_THERMAL_FAULT },
+		{ "standby", PENDANT_POWER_STANDBY },
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(map); i++) {
+		if (uxtest_eq_ci(s, map[i].name)) {
+			*out = map[i].state;
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool uxtest_parse_ms(const char *s, uint32_t *out)
+{
+	char *end = NULL;
+	unsigned long v = strtoul(s, &end, 10);
+
+	if (end == s || *end != '\0' || v == 0UL || v > 50000UL) {
+		return false;
+	}
+	*out = (uint32_t)v;
+	return true;
+}
+
+static void uxtest_usage(const struct shell *sh)
+{
+	shell_print(sh,
+		    "usage: uxtest info | button trace on|off | button push tap|double|hold|very-long|tap-hold [ms]");
+	shell_print(sh,
+		    "       uxtest ambient enable|disable | preview <capture> <power> [flags...]");
+	shell_print(sh,
+		    "       uxtest pattern <name> [ms] | theme official|legacy | reset [clear]");
+}
+
+static int uxtest_cmd_reset(const struct shell *sh, bool clear)
+{
+	uint32_t raw = nrf_reset_resetreas_get(NRF_RESET);
+
+	shell_print(sh,
+		    "UXTEST_RESET raw=0x%08x resetpin=%d dog0=%d dog1=%d sreq=%d lockup=%d off=%d lpcomp=%d dif=%d nfc=%d vbus=%d ctrlap=%d",
+		    raw,
+		    (raw & NRF_RESET_RESETREAS_RESETPIN_MASK) ? 1 : 0,
+		    (raw & NRF_RESET_RESETREAS_DOG0_MASK) ? 1 : 0,
+		    (raw & NRF_RESET_RESETREAS_DOG1_MASK) ? 1 : 0,
+		    (raw & NRF_RESET_RESETREAS_SREQ_MASK) ? 1 : 0,
+		    (raw & NRF_RESET_RESETREAS_LOCKUP_MASK) ? 1 : 0,
+		    (raw & NRF_RESET_RESETREAS_OFF_MASK) ? 1 : 0,
+		    (raw & NRF_RESET_RESETREAS_LPCOMP_MASK) ? 1 : 0,
+		    (raw & NRF_RESET_RESETREAS_DIF_MASK) ? 1 : 0,
+		    (raw & NRF_RESET_RESETREAS_NFC_MASK) ? 1 : 0,
+		    (raw & NRF_RESET_RESETREAS_VBUS_MASK) ? 1 : 0,
+		    (raw & NRF_RESET_RESETREAS_CTRLAP_MASK) ? 1 : 0);
+	if (clear) {
+		nrf_reset_resetreas_clear(NRF_RESET, raw);
+		shell_print(sh, "UXTEST_RESET cleared=0x%08x", raw);
+	}
+	return 0;
+}
+
+static int cmd_uxtest(const struct shell *sh, size_t argc, char **argv)
+{
+	if (argc < 2) {
+		uxtest_usage(sh);
+		return -EINVAL;
+	}
+	if (strcmp(argv[1], "info") == 0 && argc == 2) {
+		shell_print(sh,
+			    "UXTEST_INFO firmware=ux-test tap_max_ms=%u hold_min_ms=%u very_long_ms=%u tap_confirm_ms=%u",
+			    UXTEST_TAP_MAX_MS, UXTEST_HOLD_MIN_MS,
+			    UXTEST_VERY_LONG_MS, UXTEST_TAP_CONFIRM_MS);
+		shell_print(sh,
+			    "UXTEST_INFO theme=%s active_pattern=%s override=%d ux=%s",
+			    ux_test_theme_name(), ux_test_active_pattern_name(),
+			    ux_test_override_active() ? 1 : 0,
+			    pendant_ux_led_name(g_last_pattern));
+		size_t count = ux_test_pattern_count();
+
+		for (size_t i = 0; i < count; i++) {
+			shell_print(sh, "UXTEST_PATTERN_NAME idx=%u name=%s",
+				    (unsigned)i, ux_test_pattern_name_at(i));
+		}
+		return 0;
+	}
+	if (strcmp(argv[1], "reset") == 0 &&
+	    (argc == 2 || (argc == 3 && strcmp(argv[2], "clear") == 0))) {
+		return uxtest_cmd_reset(sh, argc == 3);
+	}
+	if (strcmp(argv[1], "theme") == 0 && argc == 3) {
+		int rc = ux_test_set_theme(argv[2]);
+
+		if (rc != 0) {
+			shell_error(sh, "theme must be official or legacy");
+			return rc;
+		}
+		shell_print(sh, "UXTEST_THEME theme=%s rc=0",
+			    ux_test_theme_name());
+		return 0;
+	}
+	if (strcmp(argv[1], "pattern") == 0 && (argc == 3 || argc == 4)) {
+		uint32_t ms = 5000U;
+
+		if (argc == 4 && !uxtest_parse_ms(argv[3], &ms)) {
+			shell_error(sh, "bad duration_ms (1..50000): %s", argv[3]);
+			return -EINVAL;
+		}
+		k_mutex_lock(&g_lock, K_FOREVER);
+		bool rec = pendant_capture_is_recording(&g_cap);
+		k_mutex_unlock(&g_lock);
+		if (rec && ux_test_pattern_is_off_name(argv[2])) {
+			shell_error(sh,
+				    "refusing pattern off while capture is recording");
+			return -EPERM;
+		}
+		int rc = ux_test_play_named(argv[2], ms);
+
+		if (rc != 0) {
+			shell_error(sh, "unknown pattern: %s", argv[2]);
+			return rc;
+		}
+		shell_print(sh,
+			    "UXTEST_PATTERN_CMD name=%s duration_ms=%u active=%s rc=0",
+			    argv[2], ms, ux_test_active_pattern_name());
+		return 0;
+	}
+	if (strcmp(argv[1], "preview") == 0 && argc >= 4) {
+		enum pendant_capture_state cs;
+		enum pendant_power_state ps;
+
+		if (!uxtest_parse_capture(argv[2], &cs)) {
+			shell_error(sh, "bad capture state: %s", argv[2]);
+			return -EINVAL;
+		}
+		if (!uxtest_parse_power(argv[3], &ps)) {
+			shell_error(sh, "bad power state: %s", argv[3]);
+			return -EINVAL;
+		}
+		struct pendant_capture cap = {
+			.state = cs,
+		};
+		struct pendant_ux_input in = {
+			.capture = &cap,
+			.power = ps,
+		};
+
+		for (size_t i = 4; i < argc; i++) {
+			if (strcmp(argv[i], "storage_full") == 0) {
+				in.storage_full = true;
+			} else if (strcmp(argv[i], "storage_fault") == 0) {
+				in.storage_fault = true;
+			} else if (strcmp(argv[i], "syncing") == 0) {
+				in.syncing = true;
+			} else if (strcmp(argv[i], "star_flash") == 0) {
+				in.star_flash = true;
+			} else if (strcmp(argv[i], "recovery") == 0) {
+				in.recovery_requested = true;
+			} else {
+				shell_error(sh, "unknown preview flag: %s",
+					    argv[i]);
+				return -EINVAL;
+			}
+		}
+		enum pendant_led_pattern pat = pendant_ux_led(&in);
+
+		k_mutex_lock(&g_lock, K_FOREVER);
+		bool rec = pendant_capture_is_recording(&g_cap);
+		k_mutex_unlock(&g_lock);
+		if (rec && pat == PENDANT_LED_OFF) {
+			shell_error(sh,
+				    "refusing preview OFF while capture is recording");
+			return -EPERM;
+		}
+		int rc = ux_test_play_semantic(pat, 3000U);
+
+		if (rc != 0) {
+			shell_error(sh, "preview play failed: %d", rc);
+			return rc;
+		}
+		shell_print(sh,
+			    "UXTEST_PREVIEW capture=%s power=%s pattern=%s active=%s duration_ms=3000 rc=0",
+			    pendant_capture_state_name(cs),
+			    pendant_power_state_name(ps),
+			    pendant_ux_led_name(pat),
+			    ux_test_active_pattern_name());
+		return 0;
+	}
+	if (strcmp(argv[1], "ambient") == 0 && argc == 3) {
+		enum pendant_capture_event ev;
+
+		if (uxtest_eq_ci(argv[2], "enable") ||
+		    uxtest_eq_ci(argv[2], "on")) {
+			ev = PENDANT_CAP_EV_AMBIENT_ENABLE;
+		} else if (uxtest_eq_ci(argv[2], "disable") ||
+			   uxtest_eq_ci(argv[2], "off")) {
+			ev = PENDANT_CAP_EV_AMBIENT_DISABLE;
+		} else {
+			shell_error(sh, "ambient must be enable|disable");
+			return -EINVAL;
+		}
+		k_mutex_lock(&g_lock, K_FOREVER);
+		enum pendant_capture_action act = apply_capture_event_locked(ev);
+		enum pendant_capture_state st = g_cap.state;
+
+		k_mutex_unlock(&g_lock);
+		shell_print(sh,
+			    "UXTEST_AMBIENT cmd=%s action=%d state=%s rc=0",
+			    argv[2], (int)act, pendant_capture_state_name(st));
+		return 0;
+	}
+	if (strcmp(argv[1], "button") == 0 && argc >= 4) {
+		if (strcmp(argv[2], "trace") == 0 && argc == 4) {
+			if (uxtest_eq_ci(argv[3], "on")) {
+				g_button_trace = true;
+			} else if (uxtest_eq_ci(argv[3], "off")) {
+				g_button_trace = false;
+			} else {
+				shell_error(sh, "trace must be on|off");
+				return -EINVAL;
+			}
+			shell_print(sh, "UXTEST_BUTTON_TRACE trace=%d",
+				    g_button_trace ? 1 : 0);
+			return 0;
+		}
+		if (strcmp(argv[2], "push") == 0 &&
+		    (argc == 4 || argc == 5)) {
+			enum moment_synth_kind kind;
+			const char *g = argv[3];
+
+			if (uxtest_eq_ci(g, "tap")) {
+				kind = SYNTH_TAP;
+			} else if (uxtest_eq_ci(g, "double") ||
+				   uxtest_eq_ci(g, "double_tap") ||
+				   uxtest_eq_ci(g, "double-tap")) {
+				kind = SYNTH_DOUBLE;
+			} else if (uxtest_eq_ci(g, "hold") ||
+				   uxtest_eq_ci(g, "long")) {
+				kind = SYNTH_HOLD;
+			} else if (uxtest_eq_ci(g, "very-long") ||
+				   uxtest_eq_ci(g, "very_long") ||
+				   uxtest_eq_ci(g, "verylong")) {
+				kind = SYNTH_VERY_LONG;
+			} else if (uxtest_eq_ci(g, "tap-hold") ||
+				   uxtest_eq_ci(g, "tap_hold") ||
+				   uxtest_eq_ci(g, "tap-then-hold") ||
+				   uxtest_eq_ci(g, "tap_then_hold")) {
+				kind = SYNTH_TAP_HOLD;
+			} else {
+				shell_error(sh, "unknown synthetic gesture: %s",
+					    g);
+				return -EINVAL;
+			}
+			bool has_ms = (argc == 5);
+			uint32_t ms = 0;
+
+			if (has_ms && !uxtest_parse_ms(argv[4], &ms)) {
+				shell_error(sh, "bad ms (1..50000): %s",
+					    argv[4]);
+				return -EINVAL;
+			}
+			int rc = synth_queue(kind, has_ms, ms);
+
+			if (rc != 0) {
+				shell_error(sh,
+					    "synthetic gesture queue failed rc=%d",
+					    rc);
+				return rc;
+			}
+			shell_print(sh,
+				    "UXTEST_BUTTON queued=1 synthetic=1 gesture=%s ms=%u rc=0",
+				    g, has_ms ? ms : synth_total_ms);
+			return 0;
+		}
+	}
+	uxtest_usage(sh);
+	return -EINVAL;
+}
+
+SHELL_CMD_REGISTER(uxtest, NULL,
+		   "UX test firmware: synthetic button/ambient/preview/RGB pattern controls",
+		   cmd_uxtest);
+#endif /* PENDANT_UX_TEST */
+
 K_THREAD_STACK_DEFINE(button_stack, 1536);
 static struct k_thread button_thread_data;
 K_THREAD_STACK_DEFINE(power_stack, 2048);
@@ -664,6 +1320,9 @@ int main(void)
 {
 	printk("\nPENDANT_MOMENT_FW boot\n");
 	led_init();
+#ifdef PENDANT_UX_TEST
+	ux_test_init();
+#endif
 	battery_init();
 	pendant_audio_init();
 	int mrc = star_marks_init();
@@ -679,6 +1338,9 @@ int main(void)
 
 	int hrc = hwprobe_init();
 
+#ifdef PENDANT_IMU_TEST
+	imu_test_init();
+#endif
 	net_core_init();
 	int ret = usb_enable(NULL);
 	printk("PENDANT_MOMENT_FW: usb_enable=%d hwprobe=%d audio_key=%d\n",

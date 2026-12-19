@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * LSM6DSM/LSM6DSL-family IMU on the shared I2C1 bus (same bus as BQ27427).
+ * Raw I2C register access is used from imu_test.c; no Zephyr sensor driver
+ * is enabled. Address 0x6A, WHO_AM_I 0x6A.
+ */
+&i2c1 {
+	pendant_imu: lsm6dsm@6a {
+		compatible = "st,lsm6dsl";
+		reg = <0x6A>;
+		status = "okay";
+	};
+};
